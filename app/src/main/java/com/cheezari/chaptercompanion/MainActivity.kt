@@ -250,7 +250,7 @@ fun ChapterDecoderApp(
             try {
                 val result = executeWithRetry(
                     maxRetries = appSettings.maxRetries,
-                    onRetry = { attempt, maxAttempts, waitMs, reason ->
+                    onRetry = { attempt: Int, maxAttempts: Int, waitMs: Long, reason: String ->
                         statusMessage = "$reason - retrying ($attempt/$maxAttempts) in ${waitMs / 1000}s..."
                     }
                 ) {
@@ -949,468 +949,62 @@ fun ChapterDecoderApp(
                 }
 
                 AppTab.CHAPTERIZER -> {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Audiobook",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
+                    ChapterizerTab(
+                        apiKey = appSettings.geminiApiKey,
+                        defaultNoiseDb = appSettings.defaultNoiseDb,
+                        defaultSilenceSec = appSettings.defaultSilenceSec,
+                        maxRetries = appSettings.maxRetries,
+                        timeoutSeconds = appSettings.timeoutSeconds,
+                        cachedInputFile = cachedInputFile,
+                        fileName = fileName,
+                        sourceExtension = sourceExtension,
+                        bookTitle = bookTitle,
+                        bookAuthor = bookAuthor,
+                        coverPath = activeCoverPath,
+                        pauses = pauses,
+                        lockedChapters = lockedChapters,
+                        summaryText = summaryText,
+                        hasSelectedSource = cachedInputFile != null || bookTitle.isNotBlank(),
+                        onPickAudiobookFile = { filePickerLauncher.launch(arrayOf("audio/*")) },
+                        onBookMetadataChanged = { newTitle, newAuthor ->
+                            bookTitle = newTitle
+                            bookAuthor = newAuthor
+                        },
+                        onPausesChanged = { updated -> pauses = updated },
+                        onLockedChaptersChanged = { updated -> lockedChapters = updated },
+                        onSummaryChanged = { updated -> summaryText = updated },
+                        onExportRequested = { builtFile, _, ext, title, origName ->
+                            cachedOutputFile = builtFile
+                            sourceExtension = ext
+                            val baseName = title.ifBlank { origName.substringBeforeLast('.') }
+                                .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                .trim()
+                            saveCopyLauncher.launch("${baseName}_Chapterized.$ext")
+                        },
+                        onBookSavedOrUpdated = { title, author, summary, chapters ->
+                            upsertBookRecord(
+                                titleVal = title,
+                                authorVal = author,
+                                summaryVal = summary,
+                                chaptersVal = chapters
                             )
-
-                            Button(
-                                onClick = {
-                                    filePickerLauncher.launch(
-                                        arrayOf("audio/mpeg", "audio/mp4", "audio/x-m4b", "audio/*")
-                                    )
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text("Choose File")
-                            }
-
-                            Text(
-                                text = fileName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            OutlinedTextField(
-                                value = bookTitle,
-                                onValueChange = { bookTitle = it },
-                                label = { Text("Title") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            OutlinedTextField(
-                                value = bookAuthor,
-                                onValueChange = { bookAuthor = it },
-                                label = { Text("Author") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        },
+                        onResetSource = {
+                            cachedInputFile = null
+                            cachedOutputFile = null
+                            fileName = "No audiobook selected"
+                            bookTitle = ""
+                            bookAuthor = ""
+                            activeCoverPath = ""
+                            pauses = emptyList()
+                            lockedChapters = emptyList()
+                            summaryText = ""
+                            onCoverAccentExtracted(null)
                         }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Chapter Breaks",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            FilledTonalButton(
-                                onClick = {
-                                    val input = cachedInputFile
-                                    if (input == null || !input.exists()) {
-                                        statusMessage = "Choose an audiobook first."
-                                        return@FilledTonalButton
-                                    }
-                                    isBusy = true
-                                    lockedChapters = emptyList()
-                                    lastErrorMessage = ""
-                                    statusMessage = "Detecting silences (${appSettings.defaultNoiseDb}dB, ${appSettings.defaultSilenceSec}s)..."
-                                    scope.launch {
-                                        try {
-                                            val (foundPairs, logs) = runSilenceDetection(
-                                                input,
-                                                appSettings.defaultNoiseDb,
-                                                appSettings.defaultSilenceSec
-                                            )
-                                            lastFfmpegLog = logs
-                                            val manualOnes = pauses.filter { it.silenceDurationSeconds == null }
-                                            val detectedItems = foundPairs.mapIndexed { idx, (ts, dur) ->
-                                                val defaultOpt = when {
-                                                    idx == 0 -> "Intro"
-                                                    idx == foundPairs.lastIndex && foundPairs.size > 1 -> "Credits"
-                                                    else -> "[Sequential Chapter]"
-                                                }
-                                                SilencePause(
-                                                    id = pauseIdGenerator.getAndIncrement(),
-                                                    startSeconds = ts,
-                                                    silenceDurationSeconds = dur,
-                                                    isSelected = true,
-                                                    presetOption = defaultOpt
-                                                )
-                                            }
-                                            pauses = (detectedItems + manualOnes).sortedBy { it.startSeconds }
-                                            refreshCacheLabel()
-                                            statusMessage = "Found ${foundPairs.size} breaks."
-                                        } catch (t: Throwable) {
-                                            val errMsg = t.message ?: "Silence detection error."
-                                            lastErrorMessage = errMsg
-                                            statusMessage = "Silence detection error: $errMsg"
-                                        } finally {
-                                            isBusy = false
-                                        }
-                                    }
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text(if (isBusy) "Working..." else "Detect Breaks")
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = manualTimestampInput,
-                                    onValueChange = { manualTimestampInput = it },
-                                    label = { Text("00:12:30 or 750") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalButton(
-                                    onClick = {
-                                        val parsedSec = parseTimestampInput(manualTimestampInput)
-                                        if (parsedSec == null) {
-                                            statusMessage = "Enter seconds (e.g. 120) or hh:mm:ss (e.g. 00:02:00)."
-                                            return@FilledTonalButton
-                                        }
-                                        val newBreak = SilencePause(
-                                            id = pauseIdGenerator.getAndIncrement(),
-                                            startSeconds = parsedSec,
-                                            silenceDurationSeconds = null,
-                                            isSelected = true,
-                                            presetOption = "[Sequential Chapter]"
-                                        )
-                                        pauses = (pauses + newBreak).sortedBy { it.startSeconds }
-                                        manualTimestampInput = ""
-                                        lockedChapters = emptyList()
-                                        statusMessage = "Added ${formatHms(parsedSec)}."
-                                    },
-                                    enabled = !isBusy,
-                                    modifier = Modifier
-                                        .height(54.dp)
-                                        .bouncyPress()
-                                ) {
-                                    Text("Add")
-                                }
-                            }
-                        }
-                    }
-
-                    if (pauses.isNotEmpty()) {
-                        Text(
-                            text = "Markers (${pauses.count { it.isSelected }})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-
-                        pauses.forEach { pause ->
-                            var dropdownExpanded by remember(pause.id) { mutableStateOf(false) }
-
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Checkbox(
-                                                checked = pause.isSelected,
-                                                onCheckedChange = { checked ->
-                                                    pauses = pauses.map { item ->
-                                                        if (item.id == pause.id) item.copy(isSelected = checked) else item
-                                                    }
-                                                }
-                                            )
-                                            Text(
-                                                text = formatPauseLabel(pause),
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            )
-                                        }
-
-                                        Box {
-                                            OutlinedButton(
-                                                onClick = { dropdownExpanded = true },
-                                                modifier = Modifier.bouncyPress()
-                                            ) {
-                                                Text(pause.presetOption, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            DropdownMenu(
-                                                expanded = dropdownExpanded,
-                                                onDismissRequest = { dropdownExpanded = false }
-                                            ) {
-                                                presetOptions.forEach { option ->
-                                                    DropdownMenuItem(
-                                                        text = { Text(option) },
-                                                        onClick = {
-                                                            pauses = pauses.map { item ->
-                                                                if (item.id == pause.id) item.copy(presetOption = option) else item
-                                                            }
-                                                            dropdownExpanded = false
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                pauses = pauses.map { item ->
-                                                    if (item.id == pause.id) {
-                                                        item.copy(
-                                                            startSeconds = (item.startSeconds - 1.0).coerceAtLeast(0.0)
-                                                        )
-                                                    } else {
-                                                        item
-                                                    }
-                                                }.sortedBy { it.startSeconds }
-                                                lockedChapters = emptyList()
-                                            },
-                                            modifier = Modifier.bouncyPress(),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                        ) {
-                                            Text("-1s", style = MaterialTheme.typography.bodySmall)
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                pauses = pauses.map { item ->
-                                                    if (item.id == pause.id) {
-                                                        item.copy(startSeconds = item.startSeconds + 1.0)
-                                                    } else {
-                                                        item
-                                                    }
-                                                }.sortedBy { it.startSeconds }
-                                                lockedChapters = emptyList()
-                                            },
-                                            modifier = Modifier.bouncyPress(),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                        ) {
-                                            Text("+1s", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-
-                                    if (pause.presetOption == "[Custom Freetext]") {
-                                        OutlinedTextField(
-                                            value = pause.customTitle,
-                                            onValueChange = { text ->
-                                                pauses = pauses.map { item ->
-                                                    if (item.id == pause.id) item.copy(customTitle = text) else item
-                                                }
-                                            },
-                                            label = { Text("Custom title") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                lockedChapters = computeFinalChapters(pauses)
-                                upsertBookRecord(chaptersVal = lockedChapters)
-                                statusMessage = "Locked ${lockedChapters.size} chapters."
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .bouncyPress()
-                        ) {
-                            Text("Lock Chapters")
-                        }
-                    }
-
-                    if (lockedChapters.isNotEmpty()) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Chapters (${lockedChapters.size})",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                lockedChapters.forEach { ch ->
-                                    Text(
-                                        text = "${formatHms(ch.startSeconds)}  •  ${ch.title}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Button(
-                                    onClick = {
-                                        val input = cachedInputFile
-                                        if (input == null || !input.exists()) {
-                                            statusMessage = "Missing cached file."
-                                            return@Button
-                                        }
-                                        isBusy = true
-                                        lastErrorMessage = ""
-                                        statusMessage = "Injecting chapters..."
-                                        scope.launch {
-                                            try {
-                                                val (built, logs) = injectChaptersWithoutReencodeInCache(
-                                                    context = context,
-                                                    inputFile = input,
-                                                    extension = sourceExtension,
-                                                    bookTitle = bookTitle.trim(),
-                                                    bookAuthor = bookAuthor.trim(),
-                                                    chapters = lockedChapters
-                                                )
-                                                cachedOutputFile = built
-                                                lastFfmpegLog = logs
-                                                refreshCacheLabel()
-                                                val baseName = (bookTitle.ifBlank { fileName.substringBeforeLast('.') })
-                                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                                                    .trim()
-                                                val suggestedName = "${baseName}_Chapterized.$sourceExtension"
-                                                statusMessage = "Ready to save .$sourceExtension."
-                                                saveCopyLauncher.launch(suggestedName)
-                                            } catch (t: Throwable) {
-                                                val errMsg = t.message ?: "Export failed."
-                                                lastErrorMessage = errMsg
-                                                statusMessage = errMsg
-                                            } finally {
-                                                isBusy = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !isBusy,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .bouncyPress()
-                                ) {
-                                    Text("Export .${sourceExtension.uppercase(Locale.US)}")
-                                }
-                            }
-                        }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Summaries",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            OutlinedTextField(
-                                value = manualSummaryInput,
-                                onValueChange = { manualSummaryInput = it },
-                                label = { Text("Paste summary (Chapter 1: ...)") },
-                                minLines = 3,
-                                maxLines = 8,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            FilledTonalButton(
-                                onClick = { saveManualSummary() },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text("Save Pasted Summary")
-                            }
-
-                            Button(
-                                onClick = { triggerSummaryGeneration() },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text("Generate Summaries")
-                            }
-
-                            if (showRetrySummaryButton && !isBusy) {
-                                OutlinedButton(
-                                    onClick = { triggerSummaryGeneration() },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .bouncyPress()
-                                ) {
-                                    Text("Retry")
-                                }
-                            }
-
-                            if (summaryText.isNotBlank()) {
-                                HorizontalDivider()
-                                SpoilerSafeSummaryCard(
-                                    summaryText = summaryText,
-                                    currentChapter = currentChapterBookmark,
-                                    onCurrentChapterChange = { updatedCh ->
-                                        currentChapterBookmark = updatedCh
-                                        upsertBookRecord(bookmarkCh = updatedCh)
-                                    }
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
             }
+        }
 
             if (statusMessage.isNotBlank() || lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()) {
                 Card(
@@ -1462,7 +1056,6 @@ fun ChapterDecoderApp(
             }
         }
     }
-}
 
 private data class AudioMeta(
     val displayName: String,
@@ -1494,7 +1087,7 @@ private fun extractAudioMetadata(context: Context, uri: Uri): AudioMeta {
     }
 }
 
-private suspend fun fetchGeminiChapterSummaries(
+suspend fun fetchGeminiChapterSummaries(
     apiKey: String,
     title: String,
     author: String,

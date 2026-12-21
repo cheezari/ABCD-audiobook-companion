@@ -61,4 +61,8 @@ dependencies {
     implementation("com.arthenica:smart-exception-java:0.2.1")
     //extract a color accent from an audiobook's embedded cover art
     implementation("androidx.palette:palette-ktx:1.0.0")
+    //ux: use Google icons and fonts for a uniform look
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui-text-google-fonts")
+
 }
