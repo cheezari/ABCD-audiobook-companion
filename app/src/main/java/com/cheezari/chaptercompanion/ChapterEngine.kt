@@ -3,7 +3,7 @@ package com.cheezari.chaptercompanion
 import android.content.Context
 import android.net.Uri
 import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.FFmpegKitConfig
+import com.arthenica.ffmpegkit.ReturnCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -25,7 +25,7 @@ data class FinalChapter(
 )
 
 fun formatHms(totalSeconds: Double): String {
-    val safeSec = if (totalSeconds.isNaN() || totalSeconds < 0.0) 0L else totalSeconds.toLong()
+    val safeSec = if (!totalSeconds.isFinite() || totalSeconds < 0.0) 0L else totalSeconds.toLong()
     val hours = safeSec / 3600
     val minutes = (safeSec % 3600) / 60
     val seconds = safeSec % 60
@@ -52,7 +52,7 @@ fun parseTimestampInput(rawInput: String): Double? {
         val parts = trimmed.split(":")
         if (parts.size !in 2..3) return null
         val nums = parts.map { it.trim().toDoubleOrNull() }
-        if (nums.any { it == null || it < 0.0 }) return null
+        if (nums.any { it == null || !it.isFinite() || it < 0.0 }) return null
 
         return if (parts.size == 3) {
             val h = nums[0]!!
@@ -67,7 +67,7 @@ fun parseTimestampInput(rawInput: String): Double? {
     }
 
     val sec = trimmed.toDoubleOrNull() ?: return null
-    return if (sec >= 0.0) sec else null
+    return if (sec.isFinite() && sec >= 0.0) sec else null
 }
 
 /**
@@ -130,15 +130,21 @@ suspend fun runSilenceDetection(
         "Cached input audio file is missing or empty."
     }
 
-    val rawCmd =
-        "-i \"${inputFile.absolutePath}\" -af silencedetect=noise=${noiseDb}dB:d=${minDurationSec} -f null -"
+    val args = arrayOf(
+        "-i",
+        inputFile.absolutePath,
+        "-af",
+        "silencedetect=noise=${noiseDb}dB:d=${minDurationSec}",
+        "-f",
+        "null",
+        "-"
+    )
 
     val logBuilder = StringBuilder()
     val detectedPairs = mutableListOf<Pair<Double, Double>>()
     var pendingStart: Double? = null
 
     try {
-        val args = FFmpegKitConfig.parseArguments(rawCmd)
         val session = FFmpegKit.executeWithArguments(args)
         session.logs?.forEach { log ->
             val msg = log?.message.orEmpty()
@@ -162,11 +168,27 @@ suspend fun runSilenceDetection(
                 }
             }
         }
+        if (!ReturnCode.isSuccess(session.returnCode)) {
+            throw RuntimeException("Silence detection failed:\n${logBuilder.toString().takeLast(800)}")
+        }
     } catch (t: Throwable) {
+        if (t is RuntimeException && t.message?.startsWith("Silence detection failed:") == true) throw t
         throw RuntimeException("FFmpeg native execution failed: ${t.message ?: t::class.java.simpleName}")
     }
 
     detectedPairs to logBuilder.toString()
+}
+
+// format: FFmpeg ;FFMETADATA1 requires escaping \, =, ;, # and stripping newlines
+internal fun escapeFfmetadataValue(value: String): String {
+    return value
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\\", "\\\\")
+        .replace("=", "\\=")
+        .replace(";", "\\;")
+        .replace("#", "\\#")
 }
 
 /**
@@ -191,10 +213,10 @@ suspend fun injectChaptersWithoutReencodeInCache(
     val sb = StringBuilder()
     sb.appendLine(";FFMETADATA1")
     if (bookTitle.isNotBlank()) {
-        sb.appendLine("title=${bookTitle.replace("\n", " ").replace("=", " ")}")
+        sb.appendLine("title=${escapeFfmetadataValue(bookTitle)}")
     }
     if (bookAuthor.isNotBlank()) {
-        sb.appendLine("artist=${bookAuthor.replace("\n", " ").replace("=", " ")}")
+        sb.appendLine("artist=${escapeFfmetadataValue(bookAuthor)}")
     }
     sb.appendLine()
 
@@ -210,39 +232,66 @@ suspend fun injectChaptersWithoutReencodeInCache(
         sb.appendLine("TIMEBASE=1/1000")
         sb.appendLine("START=$startMs")
         sb.appendLine("END=$endMs")
-        sb.appendLine("title=${ch.title.replace("\n", " ").replace("=", " ")}")
+        sb.appendLine("title=${escapeFfmetadataValue(ch.title)}")
         sb.appendLine()
     }
-    metaFile.writeText(sb.toString())
 
     val outputFile = File(context.cacheDir, "chapterized_copy.$cleanExt")
-    if (outputFile.exists()) outputFile.delete()
-
-    val rawCmd = if (cleanExt == "mp3") {
-        "-y -i \"${inputFile.absolutePath}\" -i \"${metaFile.absolutePath}\" " +
-                "-map_metadata 1 -map_chapters 1 -c copy -id3v2_version 3 \"${outputFile.absolutePath}\""
-    } else {
-        "-y -i \"${inputFile.absolutePath}\" -i \"${metaFile.absolutePath}\" " +
-                "-map_metadata 1 -map_chapters 1 -c copy \"${outputFile.absolutePath}\""
-    }
-
     val logBuilder = StringBuilder()
+
     try {
-        val args = FFmpegKitConfig.parseArguments(rawCmd)
-        val session = FFmpegKit.executeWithArguments(args)
+        metaFile.writeText(sb.toString())
+        if (outputFile.exists()) outputFile.delete()
+
+        fun buildArgs(stripVideo: Boolean): Array<String> = buildList {
+            add("-y")
+            add("-i")
+            add(inputFile.absolutePath)
+            add("-i")
+            add(metaFile.absolutePath)
+            if (stripVideo) {
+                add("-map")
+                add("0:a")
+            }
+            add("-map_metadata")
+            add("1")
+            add("-map_chapters")
+            add("1")
+            add("-c")
+            add("copy")
+            if (cleanExt == "mp3") {
+                add("-id3v2_version")
+                add("3")
+            }
+            add(outputFile.absolutePath)
+        }.toTypedArray()
+
+        var session = FFmpegKit.executeWithArguments(buildArgs(stripVideo = false))
         session.logs?.forEach { log ->
             log?.message?.let { logBuilder.appendLine(it) }
         }
+
+        // compat: retry with -map 0:a when embedded cover art breaks lossless muxing
+        if (!ReturnCode.isSuccess(session.returnCode) || !outputFile.exists() || outputFile.length() == 0L) {
+            if (outputFile.exists()) outputFile.delete()
+            logBuilder.appendLine("--- Retrying without embedded cover art (-map 0:a) ---")
+            session = FFmpegKit.executeWithArguments(buildArgs(stripVideo = true))
+            session.logs?.forEach { log ->
+                log?.message?.let { logBuilder.appendLine(it) }
+            }
+        }
+
+        val logsStr = logBuilder.toString()
+        if (!ReturnCode.isSuccess(session.returnCode) || !outputFile.exists() || outputFile.length() == 0L) {
+            throw RuntimeException("Metadata injection failed:\n${logsStr.takeLast(800)}")
+        }
+        outputFile to logsStr
     } catch (t: Throwable) {
+        if (t is RuntimeException && t.message?.startsWith("Metadata injection failed:") == true) throw t
         throw RuntimeException("Metadata injection error: ${t.message ?: t::class.java.simpleName}")
+    } finally {
+        metaFile.delete()
     }
-
-    val logsStr = logBuilder.toString()
-    if (!outputFile.exists() || outputFile.length() == 0L) {
-        throw RuntimeException("Metadata injection failed:\n${logsStr.takeLast(800)}")
-    }
-
-    outputFile to logsStr
 }
 
 suspend fun exportCacheFileToUri(context: Context, sourceFile: File, destUri: Uri) =

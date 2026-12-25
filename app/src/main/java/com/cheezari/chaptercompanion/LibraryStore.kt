@@ -74,7 +74,8 @@ data class SavedBookRecord(
                     val item = chArray.optJSONObject(i) ?: continue
                     add(
                         FinalChapter(
-                            startSeconds = item.optDouble("startSeconds", 0.0),
+                            startSeconds = item.optDouble("startSeconds", 0.0)
+                                .takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                             title = item.optString("title", "Chapter ${i + 1}")
                         )
                     )
@@ -113,6 +114,8 @@ data class SavedBookRecord(
     }
 }
 
+private val baseHttpClient: OkHttpClient by lazy { OkHttpClient() }
+
 private fun libraryFile(context: Context): File =
     File(context.filesDir, "abcd_library_books.json")
 
@@ -140,15 +143,26 @@ fun loadSavedBooks(context: Context): List<SavedBookRecord> {
 fun saveSavedBooks(context: Context, books: List<SavedBookRecord>) {
     val array = JSONArray()
     books.forEach { array.put(it.toJson()) }
-    libraryFile(context).writeText(array.toString(2))
+    val target = libraryFile(context)
+    val temp = File(target.parentFile, "${target.name}.tmp")
+    val jsonText = array.toString(2)
+    temp.writeText(jsonText)
+    if (!temp.renameTo(target)) {
+        target.writeText(jsonText)
+        temp.delete()
+    }
 }
 
 fun saveCoverBytesToDisk(context: Context, bookId: String, bytes: ByteArray?): String {
     if (bytes == null || bytes.isEmpty()) return ""
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
     val outFile = File(coversDir(context), "$bookId.jpg")
-    FileOutputStream(outFile).use { fos ->
-        decoded.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+    try {
+        FileOutputStream(outFile).use { fos ->
+            decoded.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+        }
+    } finally {
+        decoded.recycle()
     }
     return outFile.absolutePath
 }
@@ -160,7 +174,7 @@ suspend fun fetchBookCoverFromOpenLibrary(
     author: String
 ): String = withContext(Dispatchers.IO) {
     if (title.isBlank()) return@withContext ""
-    val client = OkHttpClient.Builder()
+    val client = baseHttpClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()

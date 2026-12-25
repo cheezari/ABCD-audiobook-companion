@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +15,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -28,7 +33,6 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -58,6 +62,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -75,6 +80,7 @@ private enum class ChapterizerStage {
 @Composable
 fun ChapterizerTab(
     apiKey: String,
+    useFreeApisOnly: Boolean,
     defaultNoiseDb: Int,
     defaultSilenceSec: Int,
     maxRetries: Int = 3,
@@ -88,12 +94,16 @@ fun ChapterizerTab(
     pauses: List<SilencePause>,
     lockedChapters: List<FinalChapter>,
     summaryText: String,
+    currentChapterBookmark: Int,
     hasSelectedSource: Boolean,
     onPickAudiobookFile: () -> Unit,
     onBookMetadataChanged: (title: String, author: String) -> Unit,
     onPausesChanged: (List<SilencePause>) -> Unit,
     onLockedChaptersChanged: (List<FinalChapter>) -> Unit,
     onSummaryChanged: (String) -> Unit,
+    onCurrentChapterBookmarkChange: (Int) -> Unit,
+    onFfmpegLog: (String) -> Unit,
+    onError: (String) -> Unit,
     onExportRequested: (File, List<FinalChapter>, String, String, String) -> Unit,
     onBookSavedOrUpdated: (title: String, author: String, summary: String, chapters: List<FinalChapter>) -> Unit,
     onResetSource: () -> Unit,
@@ -113,10 +123,15 @@ fun ChapterizerTab(
 
     var noiseDb by remember(defaultNoiseDb) { mutableIntStateOf(defaultNoiseDb) }
     var silenceSec by remember(defaultSilenceSec) { mutableIntStateOf(defaultSilenceSec) }
+    var noiseDbInput by remember(defaultNoiseDb) { mutableStateOf(defaultNoiseDb.toString()) }
+    var silenceSecInput by remember(defaultSilenceSec) { mutableStateOf(defaultSilenceSec.toString()) }
+    val noiseDbError = validateIntRange(noiseDbInput, -80, 0, "Noise (dB)")
+    val silenceSecError = validateIntRange(silenceSecInput, 1, 60, "Min Silence (s)")
     var showDetectionOptions by remember { mutableStateOf(false) }
     var showManualPauseInput by remember { mutableStateOf(false) }
     var manualPauseInput by remember { mutableStateOf("") }
     var showExportOptions by remember { mutableStateOf(false) }
+    var editingSummary by remember { mutableStateOf(summaryText.isBlank()) }
 
     var isBusy by remember { mutableStateOf(false) }
     var progressValue by remember { mutableFloatStateOf(0f) }
@@ -149,12 +164,14 @@ fun ChapterizerTab(
         }
         isBusy = true
         progressValue = 0.2f
+        onError("")
         onLockedChaptersChanged(emptyList())
         statusMessage = "Scanning audio ($noiseDb dB, ${silenceSec}s minimum pause)..."
         scope.launch {
             try {
                 progressValue = 0.55f
-                val (foundPairs, _) = runSilenceDetection(input, noiseDb, silenceSec)
+                val (foundPairs, log) = runSilenceDetection(input, noiseDb, silenceSec)
+                onFfmpegLog(log)
                 progressValue = 0.9f
                 val manualOnes = pauses.filter { it.silenceDurationSeconds == null }
                 val mapped = foundPairs.mapIndexed { idx, (ts, dur) ->
@@ -172,12 +189,13 @@ fun ChapterizerTab(
                     )
                 }
                 onPausesChanged(sortPauses(mapped + manualOnes))
-                progressValue = 1f
                 statusMessage = "Found ${mapped.size} pauses. Adjust labels or add manual breaks."
             } catch (e: Throwable) {
-                progressValue = 0f
-                statusMessage = "Detection error: ${e.message ?: "Unknown error"}"
+                val msg = e.message ?: "Unknown error"
+                onError(msg)
+                statusMessage = "Detection error: $msg"
             } finally {
+                progressValue = 0f
                 isBusy = false
             }
         }
@@ -188,11 +206,12 @@ fun ChapterizerTab(
             if (fileName != "No audiobook selected") fileName.substringBeforeLast('.') else ""
         }
         if (apiKey.isBlank() || effectiveTitle.isBlank()) {
-            statusMessage = "Add a Gemini API key in Settings and enter a book title first."
+            statusMessage = "Add an OpenRouter API key in Settings and enter a book title first."
             return
         }
         isBusy = true
         progressValue = 0.35f
+        onError("")
         statusMessage = "Generating chapter context summary for '$effectiveTitle'..."
         scope.launch {
             try {
@@ -203,21 +222,24 @@ fun ChapterizerTab(
                         statusMessage = "$reason - retrying ($attempt/$maxAttempts) in ${waitMs / 1000}s..."
                     }
                 ) {
-                    fetchGeminiChapterSummaries(
+                    fetchOpenRouterChapterSummaries(
                         apiKey = apiKey.trim(),
+                        useFreeApisOnly = useFreeApisOnly,
                         title = effectiveTitle,
                         author = bookAuthor.trim(),
                         timeoutSeconds = timeoutSeconds
                     )
                 }
                 onSummaryChanged(generated)
+                editingSummary = false
                 onBookSavedOrUpdated(effectiveTitle, bookAuthor.trim(), generated, lockedChapters)
-                progressValue = 1f
                 statusMessage = "Summary ready and saved to your Library."
             } catch (e: Throwable) {
-                progressValue = 0f
-                statusMessage = "Summary error: ${e.message ?: "Request failed"}"
+                val msg = e.message ?: "Request failed"
+                onError(msg)
+                statusMessage = "Summary error: $msg"
             } finally {
+                progressValue = 0f
                 isBusy = false
             }
         }
@@ -234,6 +256,7 @@ fun ChapterizerTab(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -346,6 +369,7 @@ fun ChapterizerTab(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
                     Row(
@@ -480,6 +504,7 @@ fun ChapterizerTab(
                         ModeSwitcherHeader(
                             activeStage = ChapterizerStage.TIMESTAMPS,
                             bookTitle = bookTitle.ifBlank { fileName },
+                            hasAudioFile = cachedInputFile != null,
                             onSelectStage = { target -> currentStage = target }
                         )
                     }
@@ -525,32 +550,60 @@ fun ChapterizerTab(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.padding(12.dp)
                                 ) {
-                                    OutlinedTextField(
-                                        value = noiseDb.toString(),
-                                        onValueChange = { raw ->
-                                            raw.toIntOrNull()?.let { noiseDb = it }
-                                        },
-                                        label = { Text("Noise (dB)") },
-                                        singleLine = true,
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = silenceSec.toString(),
-                                        onValueChange = { raw ->
-                                            raw.toIntOrNull()?.let { silenceSec = it.coerceAtLeast(1) }
-                                        },
-                                        label = { Text("Min Silence (s)") },
-                                        singleLine = true,
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = noiseDbInput,
+                                            onValueChange = { raw ->
+                                                noiseDbInput = raw
+                                                raw.trim().toIntOrNull()?.takeIf { it in -80..0 }?.let { valid ->
+                                                    noiseDb = valid
+                                                }
+                                            },
+                                            label = { Text("Noise (dB)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                            isError = noiseDbError != null,
+                                            singleLine = true,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (noiseDbError != null) {
+                                            Text(
+                                                text = noiseDbError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        OutlinedTextField(
+                                            value = silenceSecInput,
+                                            onValueChange = { raw ->
+                                                silenceSecInput = raw
+                                                raw.trim().toIntOrNull()?.takeIf { it in 1..60 }?.let { valid ->
+                                                    silenceSec = valid
+                                                }
+                                            },
+                                            label = { Text("Min Silence (s)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            isError = silenceSecError != null,
+                                            singleLine = true,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (silenceSecError != null) {
+                                            Text(
+                                                text = silenceSecError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    if (isBusy || progressValue > 0f) {
+                    if (isBusy) {
                         item {
                             ExpressiveWaveProgress(
                                 progress = progressValue,
@@ -630,6 +683,7 @@ fun ChapterizerTab(
                                                     )
                                                 )
                                                 onPausesChanged(updated)
+                                                onLockedChaptersChanged(emptyList())
                                                 manualPauseInput = ""
                                                 showManualPauseInput = false
                                                 statusMessage = "Added manual pause at ${formatHms(parsed)}."
@@ -644,7 +698,7 @@ fun ChapterizerTab(
                         }
                     }
 
-                    itemsIndexed(pauses, key = { _, item -> item.id }) { idx, pause ->
+                    itemsIndexed(pauses, key = { _, item -> item.id }) { _, pause ->
                         var dropdownExpanded by remember(pause.id) { mutableStateOf(false) }
                         val durationLabel = pause.silenceDurationSeconds?.let { dur ->
                             " [${String.format(Locale.US, "%.2f", dur)}s]"
@@ -671,10 +725,11 @@ fun ChapterizerTab(
                                         Checkbox(
                                             checked = pause.isSelected,
                                             onCheckedChange = { checked ->
-                                                val updated = pauses.mapIndexed { i, item ->
-                                                    if (i == idx) item.copy(isSelected = checked) else item
+                                                val updated = pauses.map { item ->
+                                                    if (item.id == pause.id) item.copy(isSelected = checked) else item
                                                 }
                                                 onPausesChanged(updated)
+                                                onLockedChaptersChanged(emptyList())
                                             }
                                         )
                                         Text(
@@ -690,11 +745,12 @@ fun ChapterizerTab(
                                             onClick = {
                                                 val nudged = (pause.startSeconds - 1.0).coerceAtLeast(0.0)
                                                 val updated = sortPauses(
-                                                    pauses.mapIndexed { i, item ->
-                                                        if (i == idx) item.copy(startSeconds = nudged) else item
+                                                    pauses.map { item ->
+                                                        if (item.id == pause.id) item.copy(startSeconds = nudged) else item
                                                     }
                                                 )
                                                 onPausesChanged(updated)
+                                                onLockedChaptersChanged(emptyList())
                                             },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier.height(34.dp)
@@ -707,11 +763,12 @@ fun ChapterizerTab(
                                             onClick = {
                                                 val nudged = pause.startSeconds + 1.0
                                                 val updated = sortPauses(
-                                                    pauses.mapIndexed { i, item ->
-                                                        if (i == idx) item.copy(startSeconds = nudged) else item
+                                                    pauses.map { item ->
+                                                        if (item.id == pause.id) item.copy(startSeconds = nudged) else item
                                                     }
                                                 )
                                                 onPausesChanged(updated)
+                                                onLockedChaptersChanged(emptyList())
                                             },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier.height(34.dp)
@@ -742,10 +799,11 @@ fun ChapterizerTab(
                                                 DropdownMenuItem(
                                                     text = { Text(option) },
                                                     onClick = {
-                                                        val updated = pauses.mapIndexed { i, item ->
-                                                            if (i == idx) item.copy(presetOption = option) else item
+                                                        val updated = pauses.map { item ->
+                                                            if (item.id == pause.id) item.copy(presetOption = option) else item
                                                         }
                                                         onPausesChanged(updated)
+                                                        onLockedChaptersChanged(emptyList())
                                                         dropdownExpanded = false
                                                     }
                                                 )
@@ -758,10 +816,11 @@ fun ChapterizerTab(
                                     OutlinedTextField(
                                         value = pause.customTitle,
                                         onValueChange = { text ->
-                                            val updated = pauses.mapIndexed { i, item ->
-                                                if (i == idx) item.copy(customTitle = text) else item
+                                            val updated = pauses.map { item ->
+                                                if (item.id == pause.id) item.copy(customTitle = text) else item
                                             }
                                             onPausesChanged(updated)
+                                            onLockedChaptersChanged(emptyList())
                                         },
                                         label = { Text("Custom Chapter Title") },
                                         singleLine = true,
@@ -805,10 +864,11 @@ fun ChapterizerTab(
                                 onPrimaryClick = {
                                     isBusy = true
                                     progressValue = 0.3f
+                                    onError("")
                                     statusMessage = "Injecting chapter metadata without re-encoding..."
                                     scope.launch {
                                         try {
-                                            val (built, _) = injectChaptersWithoutReencodeInCache(
+                                            val (built, log) = injectChaptersWithoutReencodeInCache(
                                                 context = context,
                                                 inputFile = cachedInputFile,
                                                 extension = sourceExtension,
@@ -816,7 +876,7 @@ fun ChapterizerTab(
                                                 bookAuthor = bookAuthor.trim(),
                                                 chapters = lockedChapters
                                             )
-                                            progressValue = 1f
+                                            onFfmpegLog(log)
                                             statusMessage = "Ready to save chapterized copy."
                                             onExportRequested(
                                                 built,
@@ -826,9 +886,11 @@ fun ChapterizerTab(
                                                 fileName
                                             )
                                         } catch (e: Throwable) {
-                                            progressValue = 0f
-                                            statusMessage = "Export error: ${e.message ?: "Failed"}"
+                                            val msg = e.message ?: "Failed"
+                                            onError(msg)
+                                            statusMessage = "Export error: $msg"
                                         } finally {
+                                            progressValue = 0f
                                             isBusy = false
                                         }
                                     }
@@ -865,11 +927,13 @@ fun ChapterizerTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(16.dp)
                 ) {
                     ModeSwitcherHeader(
                         activeStage = ChapterizerStage.SUMMARY,
                         bookTitle = bookTitle.ifBlank { fileName },
+                        hasAudioFile = cachedInputFile != null,
                         onSelectStage = { target -> currentStage = target }
                     )
 
@@ -899,24 +963,42 @@ fun ChapterizerTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (isBusy || progressValue > 0f) {
+                    if (isBusy) {
                         ExpressiveWaveProgress(
                             progress = progressValue,
                             statusText = statusMessage.ifBlank { "Fetching chapter summaries..." }
                         )
                     }
 
-                    OutlinedTextField(
-                        value = summaryText,
-                        onValueChange = { updatedText ->
-                            onSummaryChanged(updatedText)
-                        },
-                        label = { Text("Chapter Context Summary") },
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
+                    if (summaryText.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { editingSummary = !editingSummary },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (editingSummary) "Done Editing" else "Edit / Paste Summary")
+                        }
+                    }
+
+                    if (editingSummary || summaryText.isBlank()) {
+                        OutlinedTextField(
+                            value = summaryText,
+                            onValueChange = { updatedText ->
+                                onSummaryChanged(updatedText)
+                            },
+                            label = { Text("Chapter Context Summary") },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 180.dp)
+                        )
+                    } else {
+                        // product: render summaries through spoiler-safe viewer so unread chapters stay hidden
+                        SpoilerSafeSummaryCard(
+                            summaryText = summaryText,
+                            currentChapter = currentChapterBookmark,
+                            onCurrentChapterChange = onCurrentChapterBookmarkChange
+                        )
+                    }
 
                     BouncyTonalButton(
                         text = "Save Summary to Library",
@@ -924,11 +1006,20 @@ fun ChapterizerTab(
                         onClick = {
                             val effectiveTitle = bookTitle.trim().ifBlank { "Untitled Book" }
                             onBookSavedOrUpdated(effectiveTitle, bookAuthor.trim(), summaryText, lockedChapters)
+                            editingSummary = false
                             statusMessage = "Saved summary for '$effectiveTitle'."
                         },
                         enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (statusMessage.isNotBlank() && !isBusy) {
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -939,8 +1030,12 @@ fun ChapterizerTab(
 private fun ModeSwitcherHeader(
     activeStage: ChapterizerStage,
     bookTitle: String,
+    hasAudioFile: Boolean,
     onSelectStage: (ChapterizerStage) -> Unit
 ) {
+    val timestampsInteraction = remember { MutableInteractionSource() }
+    val summaryInteraction = remember { MutableInteractionSource() }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -978,12 +1073,22 @@ private fun ModeSwitcherHeader(
 
                 Surface(
                     onClick = { onSelectStage(ChapterizerStage.TIMESTAMPS) },
-                    color = if (timestampsSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (timestampsSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    enabled = hasAudioFile,
+                    interactionSource = timestampsInteraction,
+                    color = when {
+                        timestampsSelected -> MaterialTheme.colorScheme.primary
+                        !hasAudioFile -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = when {
+                        timestampsSelected -> MaterialTheme.colorScheme.onPrimary
+                        !hasAudioFile -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .bouncyPress()
+                        .bouncyPress(interactionSource = timestampsInteraction)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -999,12 +1104,13 @@ private fun ModeSwitcherHeader(
 
                 Surface(
                     onClick = { onSelectStage(ChapterizerStage.SUMMARY) },
+                    interactionSource = summaryInteraction,
                     color = if (summarySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = if (summarySelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .bouncyPress()
+                        .bouncyPress(interactionSource = summaryInteraction)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,

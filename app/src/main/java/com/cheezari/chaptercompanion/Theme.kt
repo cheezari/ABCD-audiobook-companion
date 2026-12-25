@@ -28,8 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.googlefonts.Font
-import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,24 +66,6 @@ fun Modifier.bouncyPress(
 }
 
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
-
-@Composable
-fun rememberUnifiedSansFontFamily(): FontFamily {
-    val provider = GoogleFont.Provider(
-        providerAuthority = "com.google.android.gms.fonts",
-        providerPackage = "com.google.android.gms",
-        certificates = 0
-    )
-    val googleSansFont = GoogleFont("Google Sans")
-    return remember {
-        FontFamily(
-            Font(googleFont = googleSansFont, fontProvider = provider, weight = FontWeight.Normal),
-            Font(googleFont = googleSansFont, fontProvider = provider, weight = FontWeight.Medium),
-            Font(googleFont = googleSansFont, fontProvider = provider, weight = FontWeight.SemiBold),
-            Font(googleFont = googleSansFont, fontProvider = provider, weight = FontWeight.Bold)
-        )
-    }
-}
 
 fun buildAppTypography(baseFamily: FontFamily = FontFamily.SansSerif): Typography {
     return Typography(
@@ -145,7 +125,11 @@ val ExpressiveShapes = Shapes(
 fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
     if (coverBytes == null || coverBytes.isEmpty()) return null
     val bitmap = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.size) ?: return null
-    val palette = Palette.from(bitmap).generate()
+    val palette = try {
+        Palette.from(bitmap).generate()
+    } finally {
+        bitmap.recycle()
+    }
     val swatch = palette.vibrantSwatch
         ?: palette.mutedSwatch
         ?: palette.dominantSwatch

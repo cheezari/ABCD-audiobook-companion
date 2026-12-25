@@ -3,9 +3,12 @@ package com.cheezari.chaptercompanion
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 enum class ThemeModeOption(val label: String) {
@@ -22,8 +25,16 @@ enum class AccentPreset(val label: String, val hexColor: Long) {
     PLUM("Quiet Plum", 0xFF8C6BB1)
 }
 
+const val OPENROUTER_FREE_MODEL = "openrouter/free"
+const val OPENROUTER_AUTO_MODEL = "openrouter/auto"
+
+fun resolveOpenRouterModel(useFreeApisOnly: Boolean): String {
+    return if (useFreeApisOnly) OPENROUTER_FREE_MODEL else OPENROUTER_AUTO_MODEL
+}
+
 data class AppPreferencesState(
-    val geminiApiKey: String = "",
+    val openRouterApiKey: String = "",
+    val useFreeApisOnly: Boolean = true,
     val defaultNoiseDb: Int = -20,
     val defaultSilenceSec: Int = 2,
     val maxRetries: Int = 3,
@@ -44,9 +55,10 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         .getOrDefault(AccentPreset.AMBER)
 
     return AppPreferencesState(
-        geminiApiKey = prefs.getString("gemini_api_key", "") ?: "",
-        defaultNoiseDb = prefs.getInt("default_noise_db", -20),
-        defaultSilenceSec = prefs.getInt("default_silence_sec", 2).coerceAtLeast(1),
+        openRouterApiKey = prefs.getString("openrouter_api_key", "") ?: "",
+        useFreeApisOnly = prefs.getBoolean("use_free_apis_only", true),
+        defaultNoiseDb = prefs.getInt("default_noise_db", -20).coerceIn(-80, 0),
+        defaultSilenceSec = prefs.getInt("default_silence_sec", 2).coerceIn(1, 60),
         maxRetries = prefs.getInt("max_retries", 3).coerceIn(1, 5),
         timeoutSeconds = prefs.getInt("timeout_seconds", 30).coerceIn(10, 120),
         themeMode = themeMode,
@@ -58,9 +70,10 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
 fun saveAppPreferences(context: Context, state: AppPreferencesState) {
     val prefs = context.getSharedPreferences("abcd_prefs", Context.MODE_PRIVATE)
     prefs.edit()
-        .putString("gemini_api_key", state.geminiApiKey.trim())
-        .putInt("default_noise_db", state.defaultNoiseDb)
-        .putInt("default_silence_sec", state.defaultSilenceSec.coerceAtLeast(1))
+        .putString("openrouter_api_key", state.openRouterApiKey.trim())
+        .putBoolean("use_free_apis_only", state.useFreeApisOnly)
+        .putInt("default_noise_db", state.defaultNoiseDb.coerceIn(-80, 0))
+        .putInt("default_silence_sec", state.defaultSilenceSec.coerceIn(1, 60))
         .putInt("max_retries", state.maxRetries.coerceIn(1, 5))
         .putInt("timeout_seconds", state.timeoutSeconds.coerceIn(10, 120))
         .putString("theme_mode", state.themeMode.name)
@@ -102,6 +115,8 @@ suspend fun <T> executeWithRetry(
     for (attempt in 1..safeMaxRetries) {
         try {
             return block()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             lastError = t
             val msg = t.message.orEmpty()
@@ -135,14 +150,16 @@ suspend fun <T> executeWithRetry(
 
 fun formatDiagnosticReport(
     status: String,
-    bookTitle: String,
-    bookAuthor: String,
+    sourceExtension: String,
+    chapterCount: Int,
     ffmpegLog: String,
     lastError: String
 ): String {
+    val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
     return buildString {
         appendLine("ABCD - Audiobook Chapter Decoder Diagnostic Report")
-        appendLine("Generated: ${String.format(Locale.US, "Book='%s', Author='%s'", bookTitle, bookAuthor)}")
+        appendLine("Generated: $timestamp")
+        appendLine("Format: ${sourceExtension.lowercase(Locale.US).ifBlank { "none" }} | Chapters: $chapterCount")
         appendLine("Status: $status")
         if (lastError.isNotBlank()) {
             appendLine("--- Last Error ---")

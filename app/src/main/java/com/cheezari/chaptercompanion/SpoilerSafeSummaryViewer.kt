@@ -28,14 +28,16 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
             val matchedNum = Regex("""(?i)\bchapter\s+(\d+)""").find(headingText)
                 ?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: autoNum
+            val chapterNum = matchedNum.coerceAtLeast(1)
             sections.add(
                 ChapterSummarySection(
-                    chapterNumber = matchedNum.coerceAtLeast(1),
+                    chapterNumber = chapterNum,
                     heading = headingText.trim(),
                     body = cleanedBody
                 )
             )
-            autoNum += 1
+            // order: keep unnumbered trailing sections (like Epilogue) ahead of prior numbered chapters
+            autoNum = maxOf(autoNum, chapterNum) + 1
             currentHeading = ""
             currentBody.clear()
         }
@@ -53,7 +55,7 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
         }
         if (headerRegex.matches(trimmed) && trimmed.length <= 120) {
             flush()
-            currentHeading = trimmed.removePrefix("#").removeSurrounding("**").trim()
+            currentHeading = trimmed.trimStart('#').trim().removeSurrounding("**").trim()
         } else {
             currentBody.appendLine(line)
         }
@@ -80,10 +82,10 @@ fun SpoilerSafeSummaryCard(
     modifier: Modifier = Modifier
 ) {
     val sections = remember(summaryText) { parseChapterSummarySections(summaryText) }
-    val maxChapter = remember(sections, currentChapter) {
-        maxOf(currentChapter, sections.maxOfOrNull { it.chapterNumber } ?: 1, 1)
+    val maxSectionChapter = remember(sections) {
+        sections.maxOfOrNull { it.chapterNumber } ?: 1
     }
-    val revealedChapters = remember { mutableStateMapOf<Int, Boolean>() }
+    val revealedChapters = remember(summaryText) { mutableStateMapOf<Int, Boolean>() }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -105,17 +107,17 @@ fun SpoilerSafeSummaryCard(
                         val prev = (currentChapter - 1).coerceAtLeast(1)
                         onCurrentChapterChange(prev)
                     },
-                    modifier = Modifier.bouncyPress(),
+                    enabled = currentChapter > 1,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text("- Ch")
                 }
                 OutlinedButton(
                     onClick = {
-                        val next = (currentChapter + 1).coerceAtMost(maxChapter + 1)
+                        val next = (currentChapter + 1).coerceAtMost(maxOf(maxSectionChapter, currentChapter))
                         onCurrentChapterChange(next)
                     },
-                    modifier = Modifier.bouncyPress(),
+                    enabled = currentChapter < maxSectionChapter,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text("+ Ch")
@@ -129,9 +131,9 @@ fun SpoilerSafeSummaryCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        sections.forEach { sec ->
+        sections.forEachIndexed { idx, sec ->
             val isSpoiler = sec.chapterNumber > currentChapter
-            val isRevealed = !isSpoiler || (revealedChapters[sec.chapterNumber] == true)
+            val isRevealed = !isSpoiler || (revealedChapters[idx] == true)
 
             Surface(
                 tonalElevation = 2.dp,
@@ -147,17 +149,17 @@ fun SpoilerSafeSummaryCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        // product: hide heading text for locked sections so chapter titles do not spoil plot
                         Text(
-                            text = sec.heading,
+                            text = if (isRevealed) sec.heading else "Chapter ${sec.chapterNumber}",
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f)
                         )
                         if (isSpoiler) {
                             TextButton(
                                 onClick = {
-                                    revealedChapters[sec.chapterNumber] = !isRevealed
-                                },
-                                modifier = Modifier.bouncyPress()
+                                    revealedChapters[idx] = !isRevealed
+                                }
                             ) {
                                 Text(if (isRevealed) "Hide" else "Reveal")
                             }
