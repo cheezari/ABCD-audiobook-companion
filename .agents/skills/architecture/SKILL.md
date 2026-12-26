@@ -13,17 +13,19 @@ ABCD is currently one Android module (`:app`) in package `com.cheezari.chapterco
 
 | File | Responsibility |
 |---|---|
-| `MainActivity.kt` | App entry point (`ChapterDecoderRoot`), screen navigation (`Library`, `Book`, `ChapterInjector`, `Settings`), SAF launchers, cache sweep, and OpenRouter requests. |
+| `MainActivity.kt` | App entry point (`ChapterDecoderRoot`), screen navigation (`Library`, `Book`, `ChapterInjector`, `Settings`), SAF launchers, backup/update orchestration, and cache sweep. |
 | `LibraryScreen.kt` | Home screen with search pill, hero card, swipe actions, Read section, Add Book sheet, and Book Actions sheet. |
-| `BookScreen.kt` | Cover-tinted book page with metadata pills, listening speed sheet, summary generation/editing, and spoiler-safe summary pager. |
+| `BookScreen.kt` | Cover-tinted book page with metadata pills, listening speed sheet, summary generation, full-screen Edit Summary dialog (`Copy Prompt`, `Paste`, `Clear` with Undo), and spoiler-safe summary pager. |
 | `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker editing, and lossless export tool. |
-| `SettingsScreen.kt` | Rounded settings islands for Appearance, Listening & Summaries, Chapter Injector Defaults, and Storage & Diagnostics. |
+| `SettingsScreen.kt` | Rounded settings islands for Appearance, Listening & Summaries, Chapter Injector Defaults, Library Backup, Updates, and Storage & Diagnostics. |
 | `ExpressiveComponents.kt` | Shared Material 3 UI primitives and `ListeningSpeedSheet`. |
 | `ChapterEngine.kt` | Metadata probing (`FFprobeKit`), speed math, silence detection, timestamp parsing, sequential numbering, and lossless MP3/M4B muxing. |
-| `SpoilerSafeSummaryViewer.kt` | Summary parsing, chapter duration matching, quick-jump menu, and spoiler-gated `HorizontalPager`. |
-| `LibraryStore.kt` | Local JSON persistence (`abcd_library_books.json`), cover caching, Open Library cover fetch, and cache size/cleanup helpers. |
-| `AppSettings.kt` | `AppPreferencesState`, OpenRouter prompt builders, SharedPreferences load/save, retry helper, clipboard, and diagnostic report formatting. |
-| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, `ExpressiveMotion`, `ExpressiveShapes`, typography, `bouncyPress`, `tabular()`, `bookText()`, and Palette cover-seed extraction. |
+| `SpoilerSafeSummaryViewer.kt` | Summary parsing (strips `**`, intro chatter, and code fences), chapter duration matching, quick-jump menu, and spoiler-gated `HorizontalPager`. |
+| `LibraryStore.kt` | Local JSON persistence (`abcd_library_books.json`), JSON backup export/import, cover caching, Open Library cover fetch, and cache size/cleanup helpers. |
+| `AppSettings.kt` | `AppPreferencesState`, OpenRouter and external AI prompt builders, SharedPreferences load/save, retry helper, clipboard read/write, and diagnostic report formatting. |
+| `OpenRouterClient.kt` | OpenRouter chat-completions client (`temperature = 0.3`, system/user messages). |
+| `AppUpdater.kt` | GitHub Releases update checker, APK downloader, and package installer helper. |
+| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, `ExpressiveMotion`, `ExpressiveShapes`, typography, `bouncyPress`, `tabular()`, `bookText()`, and cached Palette cover-seed extraction. |
 
 ## Boundary rules
 

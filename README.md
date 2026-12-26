@@ -33,8 +33,9 @@ ABCD is a summaries-first Android companion for **Voice Audiobook Player**. It r
 
 - Displays a horizontal chapter pager (`HorizontalPager`) with a bookmark stepper and quick-jump menu.
 - Hides chapter titles, events, and summaries past your current bookmark until you tap the lock icon.
-- Generates chapter summaries through OpenRouter with three prompt styles: **Bullets**, **Companion**, and **Custom**.
-- Lets you paste or edit summary text directly on the device.
+- Generates chapter summaries through OpenRouter (`temperature = 0.3`) with three prompt styles: **Bullets**, **Companion**, and **Custom**.
+- Opens a full-screen **Edit Summary** dialog with a pre-filled **Copy Prompt** button for external AI chats, one-tap **Paste** and **Clear** with **Undo**, and a live chapter count.
+- Strips stray Markdown bold markers, intro chatter, and triple-backtick code fences automatically.
 - Includes a `1.0×`–`2.5×` listening speed calculator (`0.05×` step) with live adjusted book and chapter durations.
 - Stores optional speed overrides per book without changing other books.
 
@@ -53,6 +54,8 @@ ABCD is a summaries-first Android companion for **Voice Audiobook Player**. It r
 - Includes five accent presets, Android 12+ Dynamic Color, and scoped cover-art tinting.
 - Configures default listening speed, OpenRouter key, free-model routing (`openrouter/free`), and summary prompt style.
 - Offers defaults for silence detection, network retries, timeouts, cache cleanup, and diagnostic reports.
+- Exports and imports your saved library as a JSON backup file.
+- Checks GitHub Releases for app updates directly inside Settings (stable and optional beta channels).
 
 ## How It Works
 
@@ -77,6 +80,8 @@ ABCD is a summaries-first Android companion for **Voice Audiobook Player**. It r
 ./gradlew :app:lintDebug
 ```
 
+Debug builds use the `.debug` application ID suffix, so they install side-by-side with signed release APKs.
+
 ### Optional AI Summaries
 
 Add an OpenRouter API key in **Settings** to generate chapter summaries. ABCD stores the key only on the device. Free-model routing (`openrouter/free`) is on by default.
@@ -87,17 +92,19 @@ All app source files live in `app/src/main/java/com/cheezari/chaptercompanion/`:
 
 | File | Purpose |
 | :--- | :--- |
-| `MainActivity.kt` | App entry point, navigation, SAF launchers, cache sweep, and OpenRouter requests. |
+| `MainActivity.kt` | App entry point, navigation, SAF launchers, backup/update orchestration, and cache sweep. |
 | `LibraryScreen.kt` | Home screen with search, hero card, swipe actions, Read section, and Add Book sheet. |
-| `BookScreen.kt` | Cover-tinted book page with metadata pills, speed sheet, and summary controls. |
+| `BookScreen.kt` | Cover-tinted book page, speed sheet, and full-screen Edit Summary dialog with Copy Prompt and Paste. |
 | `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker-editing, and lossless export tool. |
-| `SettingsScreen.kt` | Rounded settings islands for appearance, listening, summaries, defaults, and storage. |
+| `SettingsScreen.kt` | Rounded settings islands for appearance, listening, summaries, backups, updates, and storage. |
 | `ChapterEngine.kt` | Metadata probing, speed math, silence detection, and lossless MP3/M4B muxing. |
-| `SpoilerSafeSummaryViewer.kt` | Summary parser, chapter duration matcher, quick-jump menu, and spoiler-gated pager. |
-| `LibraryStore.kt` | Local JSON library store, cover thumbnail cache, Open Library fetch, and cache helpers. |
-| `AppSettings.kt` | Preferences, prompt builders, retry helper, clipboard, and diagnostic formatter. |
+| `SpoilerSafeSummaryViewer.kt` | Summary parser (with Markdown/code-fence cleanup), duration matcher, quick-jump menu, and spoiler-gated pager. |
+| `LibraryStore.kt` | Local JSON library store, JSON backup/restore, cover cache, Open Library fetch, and cache helpers. |
+| `AppSettings.kt` | Preferences, OpenRouter and external AI prompt builders, retry helper, clipboard helpers, and diagnostics. |
+| `OpenRouterClient.kt` | OpenRouter chat-completions client (`temperature = 0.3`, system and user messages). |
+| `AppUpdater.kt` | GitHub Releases update checker, APK downloader, and package installer helper. |
 | `ExpressiveComponents.kt` | Shared Material 3 Compose primitives and `ListeningSpeedSheet`. |
-| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, motion specs, typography, and cover color extraction. |
+| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, motion specs, typography, and cached cover color extraction. |
 
 ## Privacy
 

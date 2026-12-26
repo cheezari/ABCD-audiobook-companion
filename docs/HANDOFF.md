@@ -4,36 +4,27 @@ Use this file to pass active context between sessions and AI agents. Keep it sho
 
 ## Current branch and workspace state
 
-- **Branch:** `main` (tracking `origin/main` at `98c9789`)
-- **Uncommitted cleanup, app icon, and docs update:**
-  - Deleted unused template files: `ui/theme/{Color,Theme,Type}.kt`, `ExampleUnitTest.kt`, `res/values/colors.xml`, and `scripts/__pycache__/`.
-  - Updated `.gitignore` to ignore `__pycache__/` and `*.pyc`.
-  - Removed dead code and unused imports in `AppSettings.kt`, `AppSettingsTest.kt`, `ChapterEngine.kt`, `Theme.kt`, `MainActivity.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, and `app/build.gradle.kts` (removed unused `ui-text-google-fonts`).
-  - Added custom adaptive and legacy launcher icons generated from `logo.jpeg` (`ic_launcher_background.xml`, `ic_launcher_foreground.png`, `ic_launcher.png`, `ic_launcher_round.png`).
-  - Updated GitHub description for `cheezari/ABCD-audiobook-companion`.
-  - Synced `README.md`, `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `docs/superpowers/specs/2026-12-26-voice-redesign-design.md`, and `.agents/skills/*`.
+- **Branch:** `main` (pushed at `c659091`, release tag `v1.1.3` pushed to trigger GitHub Actions `Build & Release APK`).
+- **Local unstaged IDE files (keep out of commits):** `.idea/deploymentTargetSelector.xml` (Run target dropdown) and `gradle.properties` (`org.gradle.tooling.parallel=true`).
+- **Docs sync:** Updated `README.md`, `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `.agents/skills/handoff/SKILL.md`, `.agents/skills/architecture/SKILL.md`, and the GitHub repository description.
 
 ## Last verified state
 
-- **Unit tests:** `:app:testDebugUnitTest` passed (`ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, `AppSettingsTest`).
-- **Debug APK:** `:app:assembleDebug` built cleanly.
-- **Android Lint:** `:app:lintDebug` passed (`BUILD SUCCESSFUL in 57s` across all three tasks).
-- **Comment markers:** `python3 scripts/check_comment_reasons.py --all` reports zero unmarked comments in modified files (only pre-existing legacy doc comments remain in `ChapterEngine.kt`, `build.gradle.kts`, and `ExampleInstrumentedTest.kt`).
-- **Local tools:** `python3`, `git`, `./gradlew` (with Android Studio JBR `JAVA_HOME`), and GitHub plugin `gh`. `android` and `adb` are not installed on `PATH` here.
+- **Unit tests, lint, and debug build:** `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (44s, using Android Studio JBR `JAVA_HOME`).
+- **Comment markers:** `python3 scripts/check_comment_reasons.py --staged` passed on `c659091`.
+- **Unit test suites:** `AppSettingsTest`, `AppUpdaterTest`, `ChapterEngineTest`, `LibraryBackupTest`, `LibraryPartitionTest`, and `SpoilerSafeSummaryViewerTest`.
+- **Local tools:** `python3`, `git`, `./gradlew` (with Android Studio JBR `JAVA_HOME`), and `gh` CLI.
 
 ## What changed for listeners
 
-- **Custom app icon:** Uses the ABCD logo across adaptive and legacy launcher icons with a dark slate gradient background matching `logo.jpeg`.
-- **Leaner codebase:** Removed unused template files, dead helpers, redundant state, and the unused `ui-text-google-fonts` dependency.
-- **Current documentation:** `README.md`, GitHub description, and project docs now match the four-screen app, swipe actions, horizontal spoiler-safe pager, and OpenRouter prompt styles (`Bullets`, `Companion`, `Custom`).
+- **Better OpenRouter summaries:** Added `Bullets`, `Companion`, and `Custom` prompt styles in Settings and lowered `temperature` to `0.3`.
+- **Full-screen Edit Summary dialog:** Pinned **Save**, **Copy Prompt** (pre-filled with book title and author), **Paste**, and **Clear** (with Undo), plus a live chapter count subtitle.
+- **Cleaner pasted summaries:** Strips stray `**` markers, intro chatter before the first heading, and triple-backtick code fences.
+- **Leaner codebase:** Extracted `OpenRouterClient.kt`, cached cover accent colors in `Theme.kt`, and removed untracked `ui/theme/*` templates.
+- **Pre-push doc sync:** The `handoff` skill now requires reviewing docs and the GitHub description before every push to GitHub.
 
 ## Next steps
 
-1. Install the debug APK on Pixel 8 Pro and verify:
-   - The new ABCD launcher icon renders cleanly under Pixel circle and themed/default grids.
-   - Adding an `.m4b` and `.mp3` extracts duration, cover, and chapters with minimal cache size.
-   - `ListeningSpeedSheet` scales total and per-chapter durations live and isolates per-book overrides from Settings default.
-   - Chapter Injector stages temporarily, exports losslessly (`-c copy`) into Voice Audiobook Player, and clears `ephemeral_injector` on exit and app close.
-   - Spoiler-safe chapter pager hides locked chapter titles while showing lock icon + speed-adjusted duration.
-2. Run visual checks in light/dark mode, bright/dark covers, and `1.5×`/`2×` font scale.
-3. Review and commit the cleanup, icon, and doc changes.
+1. Confirm the `v1.1.3` GitHub Actions release artifact publishes cleanly and test the in-app updater on Pixel 8 Pro.
+2. Verify the new full-screen Edit Summary dialog (**Copy Prompt**, **Paste**, **Undo**, live chapter count) and Voice Audiobook Player export on Pixel 8 Pro.
+3. Run visual checks in light/dark mode, bright/dark covers, and `1.5×`/`2×` font scale.
