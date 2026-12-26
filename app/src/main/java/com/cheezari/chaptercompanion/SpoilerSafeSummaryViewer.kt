@@ -61,8 +61,11 @@ data class ChapterSummarySection(
 )
 
 fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
-    if (rawText.isBlank()) return emptyList()
-    val lines = rawText.lines()
+    val cleanedRaw = rawText.lines()
+        .filterNot { it.trim().startsWith("```") }
+        .joinToString("\n")
+    if (cleanedRaw.isBlank()) return emptyList()
+    val lines = cleanedRaw.lines()
     val sections = mutableListOf<ChapterSummarySection>()
     var currentHeading = ""
     val currentBody = StringBuilder()
@@ -123,7 +126,7 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
             ChapterSummarySection(
                 chapterNumber = 1,
                 heading = "Summary",
-                body = rawText.replace("**", "").trim()
+                body = cleanedRaw.replace("**", "").trim()
             )
         )
     }

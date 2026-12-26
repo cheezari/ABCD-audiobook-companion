@@ -121,4 +121,20 @@ class SpoilerSafeSummaryViewerTest {
         assertEquals("Summary", sections[0].heading)
         assertEquals("Just a quick pasted note without headings.", sections[0].body)
     }
+
+    @Test
+    fun parseChapterSummarySectionsStripsMarkdownCodeFences() {
+        val raw = """
+            ```text
+            Chapter 1: Departure
+            Alice leaves home.
+
+            She boards the train.
+            ```
+        """.trimIndent()
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(1, sections.size)
+        assertEquals("Chapter 1: Departure", sections[0].heading)
+        assertEquals("Alice leaves home.\n\nShe boards the train.", sections[0].body)
+    }
 }

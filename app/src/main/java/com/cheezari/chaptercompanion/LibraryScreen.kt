@@ -144,12 +144,7 @@ fun LibraryScreen(
     val hasMatches = heroBook != null || partition.savedUnreadBooks.isNotEmpty() || partition.readBooks.isNotEmpty()
 
     val heroCoverSeed = remember(heroBook?.coverFilePath, matchCoverAccent) {
-        val path = heroBook?.coverFilePath.orEmpty()
-        if (matchCoverAccent && path.isNotBlank() && File(path).exists()) {
-            runCatching { extractSeedColorFromCoverBytes(File(path).readBytes()) }.getOrNull()
-        } else {
-            null
-        }
+        if (matchCoverAccent) loadCachedCoverSeedColor(heroBook?.coverFilePath.orEmpty()) else null
     }
 
     Scaffold(

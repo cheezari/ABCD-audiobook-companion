@@ -55,7 +55,7 @@ Keep commit messages to one imperative line under 60 characters. Keep PRs focuse
 Update these bullets and [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md) (when scope changes) in the same commit as code.
 
 - Core app exists on `main` (`app/` single module, Kotlin + Jetpack Compose, AGP 9.5.3, Kotlin 2.2.10, Material 3 `1.4.0`, `ffmpeg-kit-audio:8.1.7`, OkHttp, Palette).
-- Feature files: `MainActivity.kt`, `LibraryScreen.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, `SettingsScreen.kt`, `ExpressiveComponents.kt`, `ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `LibraryStore.kt`, `AppSettings.kt`, `Theme.kt`.
+- Feature files: `MainActivity.kt`, `LibraryScreen.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, `SettingsScreen.kt`, `ExpressiveComponents.kt`, `ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `LibraryStore.kt`, `AppSettings.kt`, `OpenRouterClient.kt`, `Theme.kt`.
 - Shipped redesign on `main`: summaries-first Library with swipe actions and Read section, ephemeral Chapter Injector, direct SAF metadata probing (`FFprobeKit`), `1.0×`–`2.5×` listening speed calculator, horizontal spoiler-safe chapter pager, OpenRouter summary styles (`Bullets`, `Companion`, `Custom`), and custom launcher icon from `logo.jpeg`.
 - Pending verification focus: Voice Audiobook Player export testing on Pixel 8 Pro, SAF provider edge cases, and visual checks across light/dark, cover accents, and `1.5×`/`2×` font scale.
 - Unit tests cover `ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, and `AppSettingsTest` (`LibraryStoreTest` requires Robolectric or pure JSON abstraction; `unitTests.isReturnDefaultValues` stubs `org.json`).

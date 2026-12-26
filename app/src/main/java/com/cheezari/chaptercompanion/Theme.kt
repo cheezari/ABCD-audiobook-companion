@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 object ExpressiveMotion {
     val BouncyPressSpec = spring<Float>(
@@ -153,6 +155,22 @@ fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
         ?: palette.dominantSwatch
         ?: return null
     return Color(swatch.rgb)
+}
+
+private val coverSeedCache = ConcurrentHashMap<String, Color>()
+
+fun loadCachedCoverSeedColor(coverPath: String): Color? {
+    if (coverPath.isBlank()) return null
+    val file = File(coverPath)
+    if (!file.isFile) return null
+    val cacheKey = "$coverPath:${file.lastModified()}"
+    coverSeedCache[cacheKey]?.let { cached ->
+        return if (cached == Color.Transparent) null else cached
+    }
+    val extracted = runCatching { extractSeedColorFromCoverBytes(file.readBytes()) }.getOrNull()
+    // perf: cache both hits and misses by path and mtime to avoid repeat Palette decoding
+    coverSeedCache[cacheKey] = extracted ?: Color.Transparent
+    return extracted
 }
 
 private fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {

@@ -110,6 +110,42 @@ fun buildOpenRouterSummaryPrompts(
     }
 }
 
+fun buildExternalAiSummaryPrompt(title: String, author: String): String {
+    val cleanTitle = title.trim().ifBlank { "this book" }
+    val authorClause = if (author.isNotBlank()) " by ${author.trim()}" else ""
+    return """
+        Write a spoiler-safe chapter-by-chapter summary of "$cleanTitle"$authorClause for my audiobook companion app.
+
+        Content and pacing rules:
+        - Use the book's real structure (Chapter 1, Chapter 2... or Part 1, Part 2... plus Prologue/Epilogue if present).
+        - Use the book's real chapter title ONLY if the book actually has one (for example: "Chapter 1: The Boy Who Lived"). If chapters are untitled, write ONLY "Chapter 1" with no invented title or theme.
+        - Never merge chapters (never write "Chapters 1-3").
+        - Keep every chapter strictly spoiler-free for later chapters. Do not foreshadow future events.
+        - Write in plain prose. Do NOT use bullet points, beat labels, bold text, or a closing "Status:" line.
+        - Put each distinct event or scene shift in its own separate paragraph instead of combining multiple events into one paragraph.
+        - Keep each event balanced and crisp (1-2 clear sentences per event): name the key characters, what specifically happens, and why it matters, while skipping minor side details and play-by-play dialogue. Avoid both vague generalities and overly dense recaps.
+        - Scale the number of events to each chapter's actual length and importance:
+          - Short or transitional chapter: 1 to 2 events.
+          - Standard chapter: 2 to 3 events.
+          - Long or major chapter: 3 to 4 events.
+
+        Strict formatting rules:
+        - Put the ENTIRE summary inside ONE ```text code block so I can copy exact line breaks with one tap.
+        - Inside the code block, output ONLY the summary. No greeting, book title header, or closing note.
+        - Plain text only inside the code block (no **, *, #, or ---).
+        - Leave ONE blank line between every event paragraph, and ONE blank line before each new chapter heading.
+
+        Follow this exact layout inside the code block:
+        Chapter 1: Real Title If One Exists
+        First event in 1-2 clear sentences naming the characters, the specific action, and its key takeaway.
+
+        Second event on its own line in 1-2 clear sentences, separated by a blank line.
+
+        Chapter 2
+        Single balanced event in 1-2 clear sentences for a short transitional chapter.
+    """.trimIndent()
+}
+
 data class AppPreferencesState(
     val openRouterApiKey: String = "",
     val useFreeApisOnly: Boolean = true,
@@ -192,6 +228,13 @@ fun updateAndSavePreferences(
 fun copyTextToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+fun readTextFromClipboard(context: Context): String? {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val clip = clipboard?.primaryClip ?: return null
+    if (clip.itemCount <= 0) return null
+    return clip.getItemAt(0)?.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
 }
 
 suspend fun <T> executeWithRetry(

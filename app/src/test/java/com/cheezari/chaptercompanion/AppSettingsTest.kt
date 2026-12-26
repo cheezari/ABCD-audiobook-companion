@@ -73,4 +73,17 @@ class AppSettingsTest {
         )
         assertEquals(bullets, fallback)
     }
+
+    @Test
+    fun buildExternalAiSummaryPromptFormatsTitleAuthorAndRules() {
+        val withAuthor = buildExternalAiSummaryPrompt(title = "Dune", author = "Frank Herbert")
+        assertTrue(withAuthor.contains(""""Dune" by Frank Herbert"""))
+        assertTrue(withAuthor.contains("```text"))
+        assertTrue(withAuthor.contains("Write in plain prose."))
+        assertTrue(withAuthor.contains("real chapter title ONLY"))
+
+        val withoutAuthor = buildExternalAiSummaryPrompt(title = "Dune", author = "  ")
+        assertTrue(withoutAuthor.contains(""""Dune" for my audiobook companion app."""))
+        assertTrue(!withoutAuthor.contains(""""Dune" by """))
+    }
 }

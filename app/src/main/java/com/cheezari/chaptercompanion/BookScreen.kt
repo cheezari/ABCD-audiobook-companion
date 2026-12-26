@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
@@ -31,6 +36,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +44,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +67,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.io.File
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -67,6 +81,8 @@ fun BookScreen(
     onBack: () -> Unit,
     onGenerateSummary: (bookId: String) -> Unit,
     onSummaryChanged: (bookId: String, summary: String) -> Unit,
+    onCopySummaryPrompt: (title: String, author: String) -> Unit,
+    onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
     onSpeedChanged: (bookId: String, newSpeed: Float) -> Unit,
     onUpdateMetadata: (bookId: String, title: String, author: String) -> Unit,
@@ -78,11 +94,7 @@ fun BookScreen(
     modifier: Modifier = Modifier
 ) {
     val coverSeed = remember(book.coverFilePath, matchCoverAccent) {
-        if (matchCoverAccent && book.coverFilePath.isNotBlank() && File(book.coverFilePath).exists()) {
-            runCatching { extractSeedColorFromCoverBytes(File(book.coverFilePath).readBytes()) }.getOrNull()
-        } else {
-            null
-        }
+        if (matchCoverAccent) loadCachedCoverSeedColor(book.coverFilePath) else null
     }
 
     val effectiveSpeed = resolveEffectiveSpeed(book.listeningSpeedOverride, defaultListeningSpeed)
@@ -90,9 +102,14 @@ fun BookScreen(
     var showActionsSheet by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
     var showConfirmDelete by remember { mutableStateOf(false) }
-    var editingSummary by remember(book.id) { mutableStateOf(false) }
+    var showEditSummaryDialog by remember(book.id) { mutableStateOf(false) }
+    var draftSummary by remember(book.id) { mutableStateOf(book.savedSummaryText) }
     var draftTitle by remember(book.id, book.title) { mutableStateOf(book.title) }
     var draftAuthor by remember(book.id, book.author) { mutableStateOf(book.author) }
+    val openEditSummary = {
+        draftSummary = book.savedSummaryText
+        showEditSummaryDialog = true
+    }
 
     CoverTheme(
         coverAccentColor = coverSeed,
@@ -247,7 +264,7 @@ fun BookScreen(
                         )
                     }
 
-                    if (book.savedSummaryText.isBlank() && !editingSummary) {
+                    if (book.savedSummaryText.isBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = RoundedCornerShape(24.dp),
@@ -278,7 +295,7 @@ fun BookScreen(
                                     text = "Paste / Edit Summary",
                                     icon = Icons.Rounded.EditNote,
                                     enabled = !isBusy,
-                                    onClick = { editingSummary = true },
+                                    onClick = openEditSummary,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -306,42 +323,25 @@ fun BookScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { editingSummary = !editingSummary },
+                                    onClick = openEditSummary,
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.EditNote,
-                                        contentDescription = if (editingSummary) "Done editing" else "Edit summary"
+                                        contentDescription = "Edit summary"
                                     )
                                 }
                             }
                         }
 
-                        if (editingSummary) {
-                            OutlinedTextField(
-                                value = book.savedSummaryText,
-                                onValueChange = { onSummaryChanged(book.id, it) },
-                                label = { Text("Chapter Context Summary") },
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 220.dp)
-                            )
-                            BouncyPrimaryButton(
-                                text = "Done Editing",
-                                onClick = { editingSummary = false },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            // product: render summaries through spoiler-safe viewer so unread chapters stay hidden
-                            SpoilerSafeSummaryCard(
-                                summaryText = book.savedSummaryText,
-                                currentChapter = book.lastListenedChapter,
-                                onCurrentChapterChange = { ch -> onBookmarkChanged(book.id, ch) },
-                                audioChapters = book.chapters,
-                                listeningSpeed = effectiveSpeed
-                            )
-                        }
+                        // product: render summaries through spoiler-safe viewer so unread chapters stay hidden
+                        SpoilerSafeSummaryCard(
+                            summaryText = book.savedSummaryText,
+                            currentChapter = book.lastListenedChapter,
+                            onCurrentChapterChange = { ch -> onBookmarkChanged(book.id, ch) },
+                            audioChapters = book.chapters,
+                            listeningSpeed = effectiveSpeed
+                        )
                     }
                 }
             }
@@ -395,7 +395,7 @@ fun BookScreen(
                         leading = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
                         onClick = {
                             showActionsSheet = false
-                            editingSummary = true
+                            openEditSummary()
                         }
                     )
                     IslandRow(
@@ -482,6 +482,169 @@ fun BookScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+        }
+
+        if (showEditSummaryDialog) {
+            Dialog(
+                onDismissRequest = { showEditSummaryDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                val dialogSnackbarHostState = remember { SnackbarHostState() }
+                val dialogScope = rememberCoroutineScope()
+                val hasChanges = draftSummary != book.savedSummaryText
+                val detectedSections = remember(draftSummary) { parseChapterSummarySections(draftSummary) }
+                val chapterCountLabel = when {
+                    draftSummary.isBlank() -> "Paste a summary or copy the AI prompt"
+                    detectedSections.size == 1 && detectedSections[0].heading == "Summary" ->
+                        "1 block • no chapter headings found"
+                    else -> "${detectedSections.size} ${if (detectedSections.size == 1) "chapter" else "chapters"} detected"
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Scaffold(
+                        snackbarHost = { SnackbarHost(hostState = dialogSnackbarHostState) },
+                        topBar = {
+                            TopAppBar(
+                                title = {
+                                    Column {
+                                        Text(
+                                            text = "Edit Summary",
+                                            style = MaterialTheme.typography.titleLarge
+                                        )
+                                        Text(
+                                            text = chapterCountLabel,
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                navigationIcon = {
+                                    IconButton(
+                                        onClick = { showEditSummaryDialog = false },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Cancel editing"
+                                        )
+                                    }
+                                },
+                                actions = {
+                                    Button(
+                                        enabled = hasChanges,
+                                        onClick = {
+                                            onSummaryChanged(book.id, draftSummary)
+                                            showEditSummaryDialog = false
+                                        },
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    ) {
+                                        Text("Save")
+                                    }
+                                }
+                            )
+                        }
+                    ) { innerPadding ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .imePadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onCopySummaryPrompt(book.title, book.author)
+                                        dialogScope.launch {
+                                            dialogSnackbarHostState.showSnackbar(
+                                                "Prompt copied. Paste into any AI chat."
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Copy Prompt")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        val pasted = onReadClipboard()
+                                        if (pasted == null) {
+                                            dialogScope.launch {
+                                                dialogSnackbarHostState.showSnackbar("Clipboard is empty.")
+                                            }
+                                        } else {
+                                            val previous = draftSummary
+                                            draftSummary = pasted
+                                            dialogScope.launch {
+                                                val result = dialogSnackbarHostState.showSnackbar(
+                                                    message = "Pasted from clipboard.",
+                                                    actionLabel = if (previous.isNotBlank()) "Undo" else null,
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    draftSummary = previous
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPaste,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Paste")
+                                }
+                                TextButton(
+                                    enabled = draftSummary.isNotBlank(),
+                                    onClick = {
+                                        val previous = draftSummary
+                                        draftSummary = ""
+                                        dialogScope.launch {
+                                            val result = dialogSnackbarHostState.showSnackbar(
+                                                message = "Summary cleared.",
+                                                actionLabel = "Undo",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                draftSummary = previous
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
+                            OutlinedTextField(
+                                value = draftSummary,
+                                onValueChange = { draftSummary = it },
+                                label = { Text("Chapter Context Summary") },
+                                placeholder = { Text("Paste summary from Gemini or write your own notes...") },
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
