@@ -29,10 +29,10 @@ const val OPENROUTER_FREE_MODEL = "openrouter/free"
 const val OPENROUTER_AUTO_MODEL = "openrouter/auto"
 const val OPENROUTER_SUMMARY_TEMPERATURE = 0.3
 
-enum class SummaryPromptStyle(val label: String, val shortDescription: String) {
-    BULLETS("Bullets", "Short event bullets per chapter."),
-    COMPANION("Companion", "Labeled cards with characters, events, and ending status."),
-    CUSTOM("Custom", "Uses your own prompt instructions.")
+enum class SummaryPromptStyle(val label: String) {
+    BULLETS("Bullets"),
+    COMPANION("Companion"),
+    CUSTOM("Custom")
 }
 
 data class SummaryPromptMessages(
@@ -186,13 +186,6 @@ fun updateAndSavePreferences(
     return updated
 }
 
-fun validateIntRange(rawText: String, min: Int, max: Int, label: String): String? {
-    val trimmed = rawText.trim()
-    if (trimmed.isEmpty()) return "$label cannot be empty ($min–$max)."
-    val parsed = trimmed.toIntOrNull() ?: return "$label must be a whole number ($min–$max)."
-    if (parsed !in min..max) return "$label must be between $min and $max."
-    return null
-}
 fun copyTextToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -200,7 +193,6 @@ fun copyTextToClipboard(context: Context, label: String, text: String) {
 
 suspend fun <T> executeWithRetry(
     maxRetries: Int,
-    onRetry: (attempt: Int, maxAttempts: Int, waitMs: Long, reason: String) -> Unit = { _, _, _, _ -> },
     block: suspend () -> T
 ): T {
     val safeMaxRetries = maxRetries.coerceIn(1, 5)
@@ -228,13 +220,6 @@ suspend fun <T> executeWithRetry(
             }
 
             val waitMs = (1000L * (1L shl (attempt - 1))).coerceAtMost(8000L)
-            val reason = when {
-                t is SocketTimeoutException || msg.contains("timeout", ignoreCase = true) -> "Request timed out"
-                msg.contains("503") || msg.contains("UNAVAILABLE", ignoreCase = true) -> "Server busy (503)"
-                msg.contains("429") -> "Rate limited (429)"
-                else -> "Temporary network error"
-            }
-            onRetry(attempt, safeMaxRetries, waitMs, reason)
             delay(waitMs)
         }
     }

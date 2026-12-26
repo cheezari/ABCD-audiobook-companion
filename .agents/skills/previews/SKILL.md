@@ -13,7 +13,7 @@ First check `which android`. If missing, tell the user and either fall back to A
 
 ```sh
 android preview list :app@debug --all
-android preview render :app@debug --fqn=com.cheezari.chaptercompanion.ChapterizerTabKt.SomePreview
+android preview render :app@debug --fqn=com.cheezari.chaptercompanion.LibraryScreenKt.SomePreview
 ```
 
 - Pass `:app@debug` (ABCD has one module and no `foss`/`play` flavors).

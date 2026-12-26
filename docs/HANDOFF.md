@@ -4,38 +4,36 @@ Use this file to pass active context between sessions and AI agents. Keep it sho
 
 ## Current branch and workspace state
 
-- **Branch:** `main` (tracking `origin/main` at `c800313`)
-- **Uncommitted redesign work (Voice-inspired 4-page architecture):**
-  - Spec: `docs/superpowers/specs/2026-12-26-voice-redesign-design.md`
-  - New screens: `LibraryScreen.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, `SettingsScreen.kt`
-  - Deleted: `ChapterizerTab.kt` (replaced by `ChapterInjectorScreen.kt`)
-  - Updated: `MainActivity.kt`, `Theme.kt`, `ExpressiveComponents.kt`, `ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `LibraryStore.kt`, `AppSettings.kt`, `app/build.gradle.kts`
-  - Unit tests: `ChapterEngineTest.kt`, `SpoilerSafeSummaryViewerTest.kt`, `LibraryPartitionTest.kt`, `AppSettingsTest.kt`
-  - Docs synced: `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`
+- **Branch:** `main` (tracking `origin/main` at `98c9789`)
+- **Uncommitted cleanup, app icon, and docs update:**
+  - Deleted unused template files: `ui/theme/{Color,Theme,Type}.kt`, `ExampleUnitTest.kt`, `res/values/colors.xml`, and `scripts/__pycache__/`.
+  - Updated `.gitignore` to ignore `__pycache__/` and `*.pyc`.
+  - Removed dead code and unused imports in `AppSettings.kt`, `AppSettingsTest.kt`, `ChapterEngine.kt`, `Theme.kt`, `MainActivity.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, and `app/build.gradle.kts` (removed unused `ui-text-google-fonts`).
+  - Added custom adaptive and legacy launcher icons generated from `logo.jpeg` (`ic_launcher_background.xml`, `ic_launcher_foreground.png`, `ic_launcher.png`, `ic_launcher_round.png`).
+  - Updated GitHub description for `cheezari/ABCD-audiobook-companion`.
+  - Synced `README.md`, `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `docs/superpowers/specs/2026-12-26-voice-redesign-design.md`, and `.agents/skills/*`.
 
 ## Last verified state
 
-- **Unit tests:** `:app:testDebugUnitTest` passed (`ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `AppSettingsTest`, `ExampleUnitTest`).
+- **Unit tests:** `:app:testDebugUnitTest` passed (`ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, `AppSettingsTest`).
 - **Debug APK:** `:app:assembleDebug` built cleanly.
-- **Android Lint:** Running / verified via `:app:lintDebug` (using `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`).
-- **Comment markers:** All newly added comments use valid reason markers (`product:`, `compat:`, `guard:`, `ux:`, `mirror:`).
-- **Local tools:** `python3`, `git`, `./gradlew` (with Android Studio JBR `JAVA_HOME`). `node`, `android`, and `adb` are not installed on `PATH` here.
+- **Android Lint:** `:app:lintDebug` passed (`BUILD SUCCESSFUL in 57s` across all three tasks).
+- **Comment markers:** `python3 scripts/check_comment_reasons.py --all` reports zero unmarked comments in modified files (only pre-existing legacy doc comments remain in `ChapterEngine.kt`, `build.gradle.kts`, and `ExampleInstrumentedTest.kt`).
+- **Local tools:** `python3`, `git`, `./gradlew` (with Android Studio JBR `JAVA_HOME`), and GitHub plugin `gh`. `android` and `adb` are not installed on `PATH` here.
 
 ## What changed for listeners
 
-- **Library-first navigation:** Removed the 3-tab bottom bar. Library is home; top bar opens Chapter Injector and Settings.
-- **Minimal cache:** Adding an audiobook probes title, author, cover, total length, and embedded chapters via `FFprobeKit` over SAF without keeping audio in cache.
-- **Ephemeral Chapter Injector:** Audio staged for silence detection / lossless `-c copy` export lives in `cacheDir/ephemeral_injector/` and deletes after export, on screen exit, on app start, and on app close.
-- **Listening speed calculator (`1.0×`–`2.5×`):** Settings stores the global default. Each book can override its speed independently without affecting other books. Total length and per-chapter durations (including locked chapters) scale live.
-- **Library status-bar padding & swipe actions:** Added `statusBarsPadding()` to Library's top bar, `navigationBarsPadding()` to Chapter Injector's sticky export bar, swipe-right to mark Read/Unread (moving Read books into a bottom `Read` section), and swipe-left to Delete (with confirmation sheet).
-- **Horizontal spoiler-safe chapter pager:** Replaced the vertical summary list with a single-chapter `HorizontalPager`. Swiping past the bookmark shows a lock card that reveals on tap. Added a spoiler-safe quick-jump dropdown to the bookmark bar.
+- **Custom app icon:** Uses the ABCD logo across adaptive and legacy launcher icons with a dark slate gradient background matching `logo.jpeg`.
+- **Leaner codebase:** Removed unused template files, dead helpers, redundant state, and the unused `ui-text-google-fonts` dependency.
+- **Current documentation:** `README.md`, GitHub description, and project docs now match the four-screen app, swipe actions, horizontal spoiler-safe pager, and OpenRouter prompt styles (`Bullets`, `Companion`, `Custom`).
 
 ## Next steps
 
-1. Install debug APK on Pixel 8 Pro and verify:
+1. Install the debug APK on Pixel 8 Pro and verify:
+   - The new ABCD launcher icon renders cleanly under Pixel circle and themed/default grids.
    - Adding an `.m4b` and `.mp3` extracts duration, cover, and chapters with minimal cache size.
    - `ListeningSpeedSheet` scales total and per-chapter durations live and isolates per-book overrides from Settings default.
    - Chapter Injector stages temporarily, exports losslessly (`-c copy`) into Voice Audiobook Player, and clears `ephemeral_injector` on exit and app close.
-   - Spoiler-safe summary cards hide locked chapter titles while showing lock icon + speed-adjusted duration.
+   - Spoiler-safe chapter pager hides locked chapter titles while showing lock icon + speed-adjusted duration.
 2. Run visual checks in light/dark mode, bright/dark covers, and `1.5×`/`2×` font scale.
-3. Review and commit the pending redesign (`council` skill recommended before merging).
+3. Review and commit the cleanup, icon, and doc changes.

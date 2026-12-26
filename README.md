@@ -5,7 +5,7 @@
 <h1 align="center">ABCD — Audiobook Chapter Decoder</h1>
 
 <p align="center">
-  Detect missing audiobook chapters, inject lossless markers, and read spoiler-safe chapter recaps on Android.
+  Read spoiler-safe chapter recaps, track listening speeds, and inject lossless audiobook chapters on Android.
 </p>
 
 <p align="center">
@@ -17,37 +17,49 @@
 
 ## Overview
 
-ABCD is an Android app that adds missing chapter markers to `.mp3` and `.m4b` audiobooks. It copies audio streams directly without re-encoding, so audio quality stays intact. It also generates chapter summaries with strict spoiler protection. ABCD works well alongside **Voice Audiobook Player**.
+ABCD is a summaries-first Android companion for **Voice Audiobook Player**. It reads audiobook metadata and chapter lengths directly over Storage Access Framework without caching audio. It generates spoiler-safe chapter recaps and includes a separate lossless Chapter Injector for `.mp3` and `.m4b` files.
 
 ## Features
 
-### Lossless Chapterizer
+### Summaries-First Library
 
-- Opens `.mp3` and `.m4b` files through the Android Storage Access Framework (`content://`).
+- Opens directly to your saved books with a cover-tinted hero card for the active book.
+- Searches by title or author, swipes right to mark Read or Unread, and swipes left to remove.
+- Groups finished books in a bottom **Read** section.
+- Reads title, author, cover art, duration, and embedded chapters via `FFprobeKit` without storing audio.
+- Supports manual book entry with Open Library cover lookup.
+
+### Book Page & Spoiler-Safe Summaries
+
+- Displays a horizontal chapter pager (`HorizontalPager`) with a bookmark stepper and quick-jump menu.
+- Hides chapter titles, events, and summaries past your current bookmark until you tap the lock icon.
+- Generates chapter summaries through OpenRouter with three prompt styles: **Bullets**, **Companion**, and **Custom**.
+- Lets you paste or edit summary text directly on the device.
+- Includes a `1.0×`–`2.5×` listening speed calculator (`0.05×` step) with live adjusted book and chapter durations.
+- Stores optional speed overrides per book without changing other books.
+
+### Ephemeral Chapter Injector
+
+- Runs as a standalone tool from the Library top bar or from a book without chapters.
 - Finds silence pauses with FFmpeg `silencedetect` (defaults: `-20 dB`, `2 s` minimum silence).
-- Lets listeners toggle, nudge, add, and rename markers with sequential numbers, presets, or custom titles.
-- Writes `;FFMETADATA1` chapters plus title and artist tags with `-c copy`.
-- Retries automatically with `-map 0:a` if embedded cover art blocks muxing.
-
-### Spoiler-Safe Library & Summaries
-
-- Stores each book and the last listened chapter on the device.
-- Generates chapter summaries through the OpenRouter API (`openrouter/free` by default, or `openrouter/auto`).
-- Works with imported audiobooks and manually entered titles and authors.
-- Hides chapter titles and summaries past the current bookmark until the user unlocks them.
+- Lets listeners toggle, nudge, add, and rename markers with presets or custom titles.
+- Writes `;FFMETADATA1` chapters plus title and artist tags using `-c copy` (no re-encoding).
+- Retries with `-map 0:a` if embedded cover art blocks muxing.
+- Stages audio only in `cacheDir/ephemeral_injector/` and deletes it on export, exit, start, and close.
 
 ### Material 3 Design & Settings
 
 - Supports System, Light, and Dark themes.
-- Includes five accent presets and automatic cover-art colors through AndroidX Palette.
-- Offers controls for silence defaults, retry limits, request timeouts, cache cleanup, and diagnostic reports.
+- Includes five accent presets, Android 12+ Dynamic Color, and scoped cover-art tinting.
+- Configures default listening speed, OpenRouter key, free-model routing (`openrouter/free`), and summary prompt style.
+- Offers defaults for silence detection, network retries, timeouts, cache cleanup, and diagnostic reports.
 
 ## How It Works
 
-1. Select an `.mp3` or `.m4b` audiobook file.
-2. Run silence detection, then edit the chapter list.
-3. Export a new audiobook file with lossless chapter markers.
-4. Track your chapter bookmark and read spoiler-safe recaps.
+1. Add an `.mp3` or `.m4b` audiobook file, or enter a book title manually.
+2. Open the book to set your listening speed and current chapter bookmark.
+3. Generate or paste chapter summaries, then swipe through spoiler-safe recap cards.
+4. Open **Chapter Injector** when a file needs missing chapter markers, then export losslessly.
 
 ## Build & Run
 
@@ -67,7 +79,7 @@ ABCD is an Android app that adds missing chapter markers to `.mp3` and `.m4b` au
 
 ### Optional AI Summaries
 
-Add an OpenRouter API key in the **Settings** tab to generate chapter summaries. ABCD stores the key only on the device. Free-model routing (`openrouter/free`) is on by default.
+Add an OpenRouter API key in **Settings** to generate chapter summaries. ABCD stores the key only on the device. Free-model routing (`openrouter/free`) is on by default.
 
 ## Project Structure
 
@@ -75,17 +87,21 @@ All app source files live in `app/src/main/java/com/cheezari/chaptercompanion/`:
 
 | File | Purpose |
 | :--- | :--- |
-| `MainActivity.kt` | App entry point, navigation, library flow, and OpenRouter requests. |
-| `ChapterizerTab.kt` | File picker, silence detection UI, marker editing, and export flow. |
-| `ChapterEngine.kt` | Timestamp parsing, FFmpeg silence detection, and lossless chapter injection. |
-| `SpoilerSafeSummaryViewer.kt` | Summary section parser and spoiler-safe card UI. |
-| `LibraryStore.kt` | Local storage for saved books, progress, and cached summaries. |
-| `AppSettings.kt` | Preferences, validation, retry helper, and diagnostic report formatter. |
-| `ExpressiveComponents.kt` | Reusable Material 3 Compose UI components. |
-| `Theme.kt` | App themes, accent presets, and cover-art color extraction. |
+| `MainActivity.kt` | App entry point, navigation, SAF launchers, cache sweep, and OpenRouter requests. |
+| `LibraryScreen.kt` | Home screen with search, hero card, swipe actions, Read section, and Add Book sheet. |
+| `BookScreen.kt` | Cover-tinted book page with metadata pills, speed sheet, and summary controls. |
+| `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker-editing, and lossless export tool. |
+| `SettingsScreen.kt` | Rounded settings islands for appearance, listening, summaries, defaults, and storage. |
+| `ChapterEngine.kt` | Metadata probing, speed math, silence detection, and lossless MP3/M4B muxing. |
+| `SpoilerSafeSummaryViewer.kt` | Summary parser, chapter duration matcher, quick-jump menu, and spoiler-gated pager. |
+| `LibraryStore.kt` | Local JSON library store, cover thumbnail cache, Open Library fetch, and cache helpers. |
+| `AppSettings.kt` | Preferences, prompt builders, retry helper, clipboard, and diagnostic formatter. |
+| `ExpressiveComponents.kt` | Shared Material 3 Compose primitives and `ListeningSpeedSheet`. |
+| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, motion specs, typography, and cover color extraction. |
 
 ## Privacy
 
-- Audio detection and chapter muxing run locally on the device.
+- Audio probing, silence detection, and chapter muxing run locally on the device.
+- No audiobook audio files stay in cache.
 - ABCD sends prompts to OpenRouter only when you request a summary.
 - Diagnostic reports exclude API keys, book titles, authors, file paths, SAF URIs, and summary text.

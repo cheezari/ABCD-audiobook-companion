@@ -45,7 +45,7 @@ This seat is expensive. Start it only with a reason below and tell it only those
 | Reason | Check |
 |---|---|
 | Diff changes a screen, card, sheet, tab, or theme layout. | Render Compose previews ([previews](../previews/SKILL.md)) and check against [design](../design/SKILL.md). Check light/dark, cover accent contrast, and 1.5×/2× font scale. |
-| No unit test can prove the flow (SAF picker, FFmpeg muxing, Voice Audiobook Player chapter display, Gemini API round-trip). | Verify manually on Pixel 8 Pro or emulator and note exact steps and results. If device tools are unavailable, record it as blocked in the report. |
+| No unit test can prove the flow (SAF picker, FFmpeg muxing, Voice Audiobook Player chapter display, OpenRouter API round-trip). | Verify manually on Pixel 8 Pro or emulator and note exact steps and results. If device tools are unavailable, record it as blocked in the report. |
 
 Skip the Listener seat when unit tests cover the change or for pure refactors, docs, or build tweaks.
 

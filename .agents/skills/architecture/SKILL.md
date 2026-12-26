@@ -13,19 +13,22 @@ ABCD is currently one Android module (`:app`) in package `com.cheezari.chapterco
 
 | File | Responsibility |
 |---|---|
-| `MainActivity.kt` | App entry point (`ChapterDecoderRoot`), tab navigation (`Chapterizer`, `Library`, `Settings`), top-level state, and orchestration. |
-| `ChapterizerTab.kt` | Chapterizer UI for file selection, silence controls, inline curation, manual breaks, and export progress. |
-| `ExpressiveComponents.kt` | Shared Material 3 Expressive UI primitives used across tabs. |
-| `ChapterEngine.kt` | Metadata inspection, silence detection (`ffmpeg-kit-audio`), timestamp parsing, sequential numbering, and lossless MP3/M4B muxing. |
-| `SpoilerSafeSummaryViewer.kt` | Summary parsing (`parseChapterSummarySections`) and spoiler-gated Compose card (`SpoilerSafeSummaryCard`). |
-| `LibraryStore.kt` | Local JSON persistence (`abcd_library_books.json`), cover caching, OpenLibrary cover fetch, and cache size/cleanup helpers. |
-| `AppSettings.kt` | `AppPreferencesState`, SharedPreferences load/save, numeric validation, retry helper, clipboard, and diagnostic report formatting. |
-| `Theme.kt` | `AbcdTheme`, `ExpressiveMotion`, `ExpressiveShapes`, typography, `bouncyPress`, `tabular()`, and Palette cover-seed extraction. |
+| `MainActivity.kt` | App entry point (`ChapterDecoderRoot`), screen navigation (`Library`, `Book`, `ChapterInjector`, `Settings`), SAF launchers, cache sweep, and OpenRouter requests. |
+| `LibraryScreen.kt` | Home screen with search pill, hero card, swipe actions, Read section, Add Book sheet, and Book Actions sheet. |
+| `BookScreen.kt` | Cover-tinted book page with metadata pills, listening speed sheet, summary generation/editing, and spoiler-safe summary pager. |
+| `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker editing, and lossless export tool. |
+| `SettingsScreen.kt` | Rounded settings islands for Appearance, Listening & Summaries, Chapter Injector Defaults, and Storage & Diagnostics. |
+| `ExpressiveComponents.kt` | Shared Material 3 UI primitives and `ListeningSpeedSheet`. |
+| `ChapterEngine.kt` | Metadata probing (`FFprobeKit`), speed math, silence detection, timestamp parsing, sequential numbering, and lossless MP3/M4B muxing. |
+| `SpoilerSafeSummaryViewer.kt` | Summary parsing, chapter duration matching, quick-jump menu, and spoiler-gated `HorizontalPager`. |
+| `LibraryStore.kt` | Local JSON persistence (`abcd_library_books.json`), cover caching, Open Library cover fetch, and cache size/cleanup helpers. |
+| `AppSettings.kt` | `AppPreferencesState`, OpenRouter prompt builders, SharedPreferences load/save, retry helper, clipboard, and diagnostic report formatting. |
+| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, `ExpressiveMotion`, `ExpressiveShapes`, typography, `bouncyPress`, `tabular()`, `bookText()`, and Palette cover-seed extraction. |
 
 ## Boundary rules
 
-- Keep pure logic (`formatHms`, `parseTimestampInput`, `computeFinalChapters`, `parseChapterSummarySections`, `validateIntRange`) free of Android framework dependencies so JVM unit tests stay fast.
-- Keep FFmpeg execution, OpenLibrary network calls, and file I/O off the main thread (`Dispatchers.IO`).
+- Keep pure logic (`formatHms`, `parseTimestampInput`, `computeFinalChapters`, `parseChapterSummarySections`, `partitionLibraryBooks`, `buildOpenRouterSummaryPrompts`) free of Android framework dependencies so JVM unit tests stay fast.
+- Keep FFmpeg execution, Open Library network calls, OpenRouter calls, and file I/O off the main thread (`Dispatchers.IO`).
 - Keep `gradle/libs.versions.toml` as the place for new dependency versions when adding libraries. Avoid adding libraries with overlapping capabilities.
 - Never put API keys or user-entered secrets into `LibraryStore`, diagnostic reports, or logs.
-- Keep `ui/theme/*` template files unused or remove them only in a dedicated cleanup commit—do not duplicate theme tokens across both `Theme.kt` and `ui/theme/Theme.kt`.
+- Define all theme tokens in `Theme.kt`. Do not re-add Android Studio `ui/theme/*` template files.

@@ -146,14 +146,6 @@ fun formatHms(totalSeconds: Double): String {
     return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
 }
 
-fun formatPauseLabel(pause: SilencePause): String {
-    val hms = formatHms(pause.startSeconds)
-    val durationPart = pause.silenceDurationSeconds?.let { dur ->
-        "(${String.format(Locale.US, "%.2f", dur)}s)"
-    } ?: "(Manual)"
-    return "$hms $durationPart"
-}
-
 /**
  * Parses a timestamp string entered either as seconds ("95" or "95.5")
  * or as "hh:mm:ss" / "mm:ss" ("00:01:35" or "01:35").

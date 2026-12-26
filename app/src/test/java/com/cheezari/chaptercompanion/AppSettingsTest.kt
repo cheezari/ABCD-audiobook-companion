@@ -1,21 +1,10 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppSettingsTest {
-
-    @Test
-    fun validateIntRangeChecksEmptyNonNumericAndBounds() {
-        assertNotNull(validateIntRange("", -80, 0, "Noise (dB)"))
-        assertNotNull(validateIntRange("abc", -80, 0, "Noise (dB)"))
-        assertNotNull(validateIntRange("-90", -80, 0, "Noise (dB)"))
-        assertNotNull(validateIntRange("10", -80, 0, "Noise (dB)"))
-        assertNull(validateIntRange("-20", -80, 0, "Noise (dB)"))
-    }
 
     @Test
     fun resolveOpenRouterModelHonorsFreeOnlyToggle() {

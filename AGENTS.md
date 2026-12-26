@@ -18,7 +18,7 @@ See [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md) for product scope and [docs/HAN
 - Start each new code comment with one reason marker: `platform:`, `order:`, `format:`, `guard:`, `perf:`, `compat:`, `mirror:`, `ux:`, `a11y:` or `product:`. A `mirror:` comment names the matching place, such as `[ChapterEngine]` or a file path. `scripts/check_comment_reasons.py` lists what each marker means.
 - Keep complexity low. Build the simplest solution that solves the listener's problem. Ask before adding stored data, migrations, settings, or new dependencies.
 - Never commit `local.properties`, API keys, or secrets.
-- Never log `geminiApiKey`, book titles, authors, file paths, SAF URIs, or summary text. Log counts, durations, extensions, and types instead.
+- Never log `openRouterApiKey`, book titles, authors, file paths, SAF URIs, or summary text. Log counts, durations, extensions, and types instead.
 - Preserve audio streams with `-c copy`. Strip embedded cover art (`-vn` / `-map 0:a`) only when needed for muxing compatibility.
 - Use Storage Access Framework (`content://`) URIs with cache staging for FFmpeg work. Clean up staged temp files.
 - Never show chapter titles, events, or summaries past `lastListenedChapter` unless the user unlocks them.
@@ -56,7 +56,7 @@ Update these bullets and [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md) (when scop
 
 - Core app exists on `main` (`app/` single module, Kotlin + Jetpack Compose, AGP 9.5.3, Kotlin 2.2.10, Material 3 `1.4.0`, `ffmpeg-kit-audio:8.1.7`, OkHttp, Palette).
 - Feature files: `MainActivity.kt`, `LibraryScreen.kt`, `BookScreen.kt`, `ChapterInjectorScreen.kt`, `SettingsScreen.kt`, `ExpressiveComponents.kt`, `ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `LibraryStore.kt`, `AppSettings.kt`, `Theme.kt`.
-- Active work: Voice-inspired redesign (`docs/superpowers/specs/2026-12-26-voice-redesign-design.md`) — summaries-first Library, minimal ephemeral cache, direct SAF metadata probing (`FFprobeKit`), 1.0×–2.5× listening speed calculator with global default and per-book overrides, and per-chapter durations on spoiler-safe summaries.
+- Shipped redesign on `main`: summaries-first Library with swipe actions and Read section, ephemeral Chapter Injector, direct SAF metadata probing (`FFprobeKit`), `1.0×`–`2.5×` listening speed calculator, horizontal spoiler-safe chapter pager, OpenRouter summary styles (`Bullets`, `Companion`, `Custom`), and custom launcher icon from `logo.jpeg`.
 - Pending verification focus: Voice Audiobook Player export testing on Pixel 8 Pro, SAF provider edge cases, and visual checks across light/dark, cover accents, and `1.5×`/`2×` font scale.
-- Unit tests cover `ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, and `AppSettingsTest` (`LibraryStoreTest` requires Robolectric or pure JSON abstraction; `unitTests.isReturnDefaultValues` stubs `org.json`).
+- Unit tests cover `ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, and `AppSettingsTest` (`LibraryStoreTest` requires Robolectric or pure JSON abstraction; `unitTests.isReturnDefaultValues` stubs `org.json`).
 - Agent process adopted from `PaulWoitaschek/Voice`: `AGENTS.md`, `CLAUDE.md`, `docs/HANDOFF.md`, `.agents/skills/` (+ `.claude/skills` symlink), `.githooks/pre-commit`, and `scripts/check_comment_reasons.py`.

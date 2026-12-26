@@ -26,9 +26,8 @@ If a command cannot run in your environment, say why and print the exact command
 
 - Cover changed behavior in pure Kotlin first (`ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `AppSettings.kt`, `LibraryStore.kt` JSON serialization).
 - Every bug fix gets a regression test.
+- Existing unit test suites: `ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, and `AppSettingsTest`.
 - Priority areas without tests yet:
-  - `formatHms`, `parseTimestampInput`, `computeFinalChapters` (chronological sorting, skipped unchecked pauses, sequential numbering)
-  - `parseChapterSummarySections` (headers, Prologue/Epilogue, blank lines, spoiler chapter number extraction)
-  - `validateIntRange` and `executeWithRetry`
-  - `SavedBookRecord.toJson` / `fromJson` round-trips
+  - `executeWithRetry` (retryable vs non-retryable errors and max attempts)
+  - `SavedBookRecord.toJson` / `fromJson` round-trips (requires Robolectric or pure JSON abstraction)
 - Use JUnit 4 (already configured in `app/build.gradle.kts`) with clear, descriptive test names. Do not add new test dependencies without asking.

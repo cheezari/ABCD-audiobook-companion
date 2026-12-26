@@ -20,8 +20,9 @@ Align ABCD with Voice Audiobook Player's calm, expressive design while focusing 
 ### 1. Library (Home)
 
 - Top bar: search pill (when books exist), Chapter Injector waveform icon button, Settings gear icon button.
-- Cover-tinted hero card (`CoverTheme`) for the active book: cover art, serif title/author, chapter progress, speed-adjusted total length, and `Open Summaries` button.
-- Segmented saved-book rows with cover art, title, author, chapter progress, and length. Tap opens Book Page; `⋮` or long-press opens Book Actions Sheet (edit metadata, scan audio metadata, open Chapter Injector, remove book with confirmation).
+- Cover-tinted hero card (`CoverTheme`) for the active unread book: cover art, serif title/author, chapter progress, speed-adjusted total length, and `Open Summaries` button.
+- Swipe right marks a book Read or Unread. Read books move into a bottom `Read` section. Swipe left opens a Delete confirmation sheet.
+- Segmented saved-book rows with cover art, title, author, chapter progress, and length. Tap opens Book Page; `⋮` or long-press opens Book Actions Sheet (edit metadata, scan audio metadata, open Chapter Injector, mark read/unread, remove book with confirmation).
 - Extended `+ Add` FAB opens Add Book Sheet: `From Audiobook File` (direct SAF probe without keeping audio) or `Enter Manually` (Open Library cover lookup).
 
 ### 2. Book Page (Metadata & Spoiler-Safe Summaries)
@@ -32,10 +33,11 @@ Align ABCD with Voice Audiobook Player's calm, expressive design while focusing 
 - Metadata pill row: chapter count pill (or `No chapters — Inject` link when empty) and tappable listening-speed + adjusted length pill (`1.5× • 9h 35m`).
 - Tapping the speed pill opens `ListeningSpeedSheet` (`1.0×` to `2.5×`, `0.05×` step, slider, `-`/`+` buttons, presets `1.0×`, `1.25×`, `1.5×`, `1.75×`, `2.0×`, `2.5×`, live adjusted total length and time saved, and reset-to-default action).
 - Changing speed on a book stores `listeningSpeedOverride` on that book only. Setting it back to the default clears the override to `null`. Other books are not affected.
-- Spoiler-safe summary list:
-  - Bookmark stepper bar (`-` / `+`) controls `lastListenedChapter`.
+- Spoiler-safe summary pager:
+  - Bookmark stepper bar (`-` / `+`) and quick-jump chapter dropdown control `lastListenedChapter`. Locked chapters in the dropdown hide their titles.
+  - Horizontal chapter pager (`HorizontalPager`) shows one chapter card at a time.
   - Read chapters (`<= bookmark`): number badge, serif chapter title, trailing speed-adjusted duration (when matched), and summary body.
-  - Locked chapters (`> bookmark`): muted surface, lock badge, generic `Chapter N` label (title hidden), speed-adjusted duration (when matched), and explicit `Reveal` button.
+  - Locked chapters (`> bookmark`): muted surface, lock badge, generic `Chapter N` label (title hidden), speed-adjusted duration (when matched), and explicit tap-to-reveal lock button.
 
 ### 3. Chapter Injector (Separate Ephemeral Tool)
 
@@ -48,7 +50,7 @@ Align ABCD with Voice Audiobook Player's calm, expressive design while focusing 
 
 - `LargeTopAppBar` with back arrow and `AuroraBackground`, in the app palette only.
 - **Appearance island:** theme mode (`System`/`Light`/`Dark`), color swatches (presets + Dynamic Color on API 31+), `Match book cover color` switch.
-- **Listening & Summaries island:** `Default Listening Speed` row (opens `ListeningSpeedSheet` for `defaultListeningSpeed`), `OpenRouter API Key` row (input sheet), `Use free models only` switch, `Network options` row (retries/timeout sheet).
+- **Listening & Summaries island:** `Default Listening Speed` row (opens `ListeningSpeedSheet` for `defaultListeningSpeed`), `OpenRouter API Key` row (input sheet), `Use free models only` switch, `Summary Style` selector (`Bullets`, `Companion`, `Custom`) with custom prompt sheet, and `Network Options` row (retries/timeout sheet).
 - **Chapter Injector Defaults island:** preset chips and `-`/`+` steppers for noise threshold (`-80..0 dB`) and minimum silence (`1..60s`).
 - **Storage & Diagnostics island:** cache size row with clear confirmation sheet, and `Copy Diagnostics` row when logs or errors exist.
 

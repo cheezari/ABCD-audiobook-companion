@@ -95,7 +95,6 @@ fun ChapterDecoderApp(
 
     var pendingProbeBookId by remember { mutableStateOf<String?>(null) }
 
-    var injectorTargetBookId by remember { mutableStateOf<String?>(null) }
     var stagedInputFile by remember { mutableStateOf<File?>(null) }
     var stagedOutputFile by remember { mutableStateOf<File?>(null) }
     var injectorFileName by remember { mutableStateOf("") }
@@ -307,7 +306,6 @@ fun ChapterDecoderApp(
     }
 
     fun openChapterInjector(targetBookId: String?) {
-        injectorTargetBookId = targetBookId
         val targetBook = targetBookId?.let { id -> savedBooks.firstOrNull { it.id == id } }
         injectorTitle = targetBook?.title.orEmpty()
         injectorAuthor = targetBook?.author.orEmpty()
@@ -420,8 +418,7 @@ fun ChapterDecoderApp(
                             scope.launch {
                                 try {
                                     val generated = executeWithRetry(
-                                        maxRetries = appSettings.maxRetries,
-                                        onRetry = { _, _, _, _ -> }
+                                        maxRetries = appSettings.maxRetries
                                     ) {
                                         fetchOpenRouterChapterSummaries(
                                             apiKey = appSettings.openRouterApiKey.trim(),
@@ -505,7 +502,7 @@ fun ChapterDecoderApp(
                         saveExportLauncher.launch("${baseName}_Chapterized.$ext")
                     },
                     onSaveChaptersToLibrary = { chapters, duration ->
-                        val targetId = injectorTargetBookId
+                        val targetId = screen.targetBookId
                         val exportRec = ExportRecord(
                             id = UUID.randomUUID().toString(),
                             exportedAtMillis = System.currentTimeMillis(),

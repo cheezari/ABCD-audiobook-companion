@@ -55,17 +55,11 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    // Coroutines for background network & file work
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    // OkHttp for calling the Gemini REST API cleanly
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // ffmpeg fork for silencedetect function
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.7")
     implementation("com.arthenica:smart-exception-java:0.2.1")
-    //extract a color accent from an audiobook's embedded cover art
     implementation("androidx.palette:palette-ktx:1.0.0")
-    //ux: use Google icons and fonts for a uniform look
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.compose.ui:ui-text-google-fonts")
 
 }
