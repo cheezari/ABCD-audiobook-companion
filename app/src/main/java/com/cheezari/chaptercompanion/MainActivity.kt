@@ -93,6 +93,12 @@ fun ChapterDecoderApp(
     var lastErrorMessage by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
 
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
+
     var pendingProbeBookId by remember { mutableStateOf<String?>(null) }
 
     var stagedInputFile by remember { mutableStateOf<File?>(null) }
@@ -299,6 +305,52 @@ fun ChapterDecoderApp(
                 val msg = t.message ?: "Save failed."
                 lastErrorMessage = msg
                 showMessage("Save error: $msg", isError = true)
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    val exportLibraryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { destUri: Uri? ->
+        if (destUri == null) return@rememberLauncherForActivityResult
+        isBusy = true
+        lastErrorMessage = ""
+        scope.launch {
+            try {
+                val count = exportLibraryBackupToUri(context, savedBooks, destUri)
+                showMessage(formatLibraryExportSummary(count))
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not export library."
+                lastErrorMessage = msg
+                showMessage("Export error: $msg", isError = true)
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    val importLibraryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri: Uri? ->
+        if (sourceUri == null) return@rememberLauncherForActivityResult
+        isBusy = true
+        lastErrorMessage = ""
+        scope.launch {
+            try {
+                val imported = importLibraryBackupFromUri(context, sourceUri)
+                if (imported.isEmpty()) {
+                    showMessage("Backup file contains no books.")
+                } else {
+                    val result = mergeImportedBooks(savedBooks, imported)
+                    persistBooks(result.mergedBooks)
+                    showMessage(formatLibraryImportSummary(result))
+                }
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not import library."
+                lastErrorMessage = msg
+                showMessage("Import error: $msg", isError = true)
             } finally {
                 isBusy = false
             }
@@ -560,9 +612,30 @@ fun ChapterDecoderApp(
                     settings = appSettings,
                     cacheSizeLabel = cacheSizeLabel,
                     hasDiagnostics = lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank(),
+                    savedBookCount = savedBooks.size,
+                    isBusy = isBusy,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    isCheckingUpdate = isCheckingUpdate,
+                    isDownloadingUpdate = isDownloadingUpdate,
+                    downloadProgress = downloadProgress,
+                    availableUpdate = availableUpdate,
+                    showUpdateSheet = showUpdateSheet,
                     onBack = { navigateBackToLibrary() },
                     onUpdateSettings = { transform ->
-                        onSettingsUpdated(updateAndSavePreferences(context, appSettings, transform))
+                        val updated = updateAndSavePreferences(context, appSettings, transform)
+                        if (updated.betaUpdatesEnabled != appSettings.betaUpdatesEnabled) {
+                            availableUpdate = null
+                            showUpdateSheet = false
+                        }
+                        onSettingsUpdated(updated)
+                    },
+                    onExportLibrary = {
+                        exportLibraryLauncher.launch(defaultLibraryBackupFileName())
+                    },
+                    onImportLibrary = {
+                        // compat: some SAF providers mislabel .json files as octet-stream or text
+                        importLibraryLauncher.launch(arrayOf("*/*"))
                     },
                     onClearCache = {
                         scope.launch {
@@ -583,7 +656,66 @@ fun ChapterDecoderApp(
                         )
                         copyTextToClipboard(context, "ABCD Diagnostics", report)
                         showMessage("Diagnostics copied to clipboard.")
-                    }
+                    },
+                    onCheckForUpdates = {
+                        isCheckingUpdate = true
+                        lastErrorMessage = ""
+                        scope.launch {
+                            try {
+                                when (
+                                    val result = checkForAppUpdate(
+                                        currentVersionName = BuildConfig.VERSION_NAME,
+                                        currentVersionCode = BuildConfig.VERSION_CODE,
+                                        includeBeta = appSettings.betaUpdatesEnabled
+                                    )
+                                ) {
+                                    is UpdateCheckResult.UpdateAvailable -> {
+                                        availableUpdate = result.update
+                                        showUpdateSheet = true
+                                    }
+                                    is UpdateCheckResult.UpToDate -> {
+                                        availableUpdate = null
+                                        showMessage("You're on the latest version (v${result.currentVersionName}).")
+                                    }
+                                }
+                            } catch (t: Throwable) {
+                                val msg = t.message ?: "Could not check for updates."
+                                lastErrorMessage = msg
+                                showMessage("Update check error: $msg", isError = true)
+                            } finally {
+                                isCheckingUpdate = false
+                            }
+                        }
+                    },
+                    onOpenUpdateSheet = { showUpdateSheet = true },
+                    onDismissUpdateSheet = { showUpdateSheet = false },
+                    onDownloadAndInstallUpdate = { update ->
+                        if (!canRequestPackageInstalls(context)) {
+                            openUnknownAppSourcesSettings(context)
+                            showMessage("Allow installs from this source, then tap Install again.")
+                        } else {
+                            isDownloadingUpdate = true
+                            downloadProgress = 0f
+                            lastErrorMessage = ""
+                            scope.launch {
+                                try {
+                                    val apkFile = downloadUpdateApk(context, update) { progress ->
+                                        downloadProgress = progress
+                                    }
+                                    showUpdateSheet = false
+                                    refreshCacheLabel()
+                                    launchApkInstaller(context, apkFile)
+                                } catch (t: Throwable) {
+                                    val msg = t.message ?: "Could not download update."
+                                    lastErrorMessage = msg
+                                    showMessage("Update download error: $msg", isError = true)
+                                } finally {
+                                    isDownloadingUpdate = false
+                                }
+                            }
+                        }
+                    },
+                    snackbarHost = snackbarHost
                 )
             }
         }

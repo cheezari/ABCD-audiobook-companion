@@ -1,0 +1,154 @@
+package com.cheezari.chaptercompanion
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LibraryBackupTest {
+
+    @Test
+    fun mergeImportedBooksIntoEmptyLibraryPreservesFields() {
+        val chapters = listOf(
+            FinalChapter(startSeconds = 0.0, title = "Chapter 1", durationSeconds = 600.0),
+            FinalChapter(startSeconds = 600.0, title = "Chapter 2", durationSeconds = 720.0)
+        )
+        val importedBook = SavedBookRecord(
+            id = "book-1",
+            title = "Dune",
+            author = "Frank Herbert",
+            lastListenedChapter = 2,
+            savedSummaryText = "Chapter 1: Arrakis\n• Paul leaves Caladan.",
+            chapters = chapters,
+            updatedAtMillis = 5000L,
+            listeningSpeedOverride = 1.5f,
+            isRead = true
+        )
+
+        val result = mergeImportedBooks(existing = emptyList(), imported = listOf(importedBook))
+        assertEquals(1, result.addedCount)
+        assertEquals(0, result.updatedCount)
+        assertEquals(1, result.mergedBooks.size)
+
+        val restored = result.mergedBooks.first()
+        assertEquals("Chapter 1: Arrakis\n• Paul leaves Caladan.", restored.savedSummaryText)
+        assertEquals(2, restored.lastListenedChapter)
+        assertEquals(chapters, restored.chapters)
+        assertEquals(1.5f, restored.listeningSpeedOverride)
+        assertTrue(restored.isRead)
+    }
+
+    @Test
+    fun mergeImportedBooksUpdatesMatchingIdsKeepsExistingAndSorts() {
+        val existingA = SavedBookRecord(
+            id = "a",
+            title = "Dune",
+            author = "Frank Herbert",
+            coverFilePath = "/covers/a.jpg",
+            updatedAtMillis = 1000L
+        )
+        val existingB = SavedBookRecord(
+            id = "b",
+            title = "Foundation",
+            author = "Isaac Asimov",
+            updatedAtMillis = 2000L
+        )
+        val importedA = SavedBookRecord(
+            id = "a",
+            title = "Dune (Updated)",
+            author = "Frank Herbert",
+            coverFilePath = "",
+            savedSummaryText = "Chapter 1: Summary",
+            updatedAtMillis = 3000L
+        )
+        val importedC = SavedBookRecord(
+            id = "c",
+            title = "Hyperion",
+            author = "Dan Simmons",
+            updatedAtMillis = 2500L
+        )
+
+        val result = mergeImportedBooks(
+            existing = listOf(existingA, existingB),
+            imported = listOf(importedA, importedC)
+        )
+
+        assertEquals(1, result.addedCount)
+        assertEquals(1, result.updatedCount)
+        assertEquals(listOf("a", "c", "b"), result.mergedBooks.map { it.id })
+        assertEquals("Dune (Updated)", result.mergedBooks[0].title)
+        assertEquals("/covers/a.jpg", result.mergedBooks[0].coverFilePath)
+        assertEquals("Chapter 1: Summary", result.mergedBooks[0].savedSummaryText)
+    }
+
+    @Test
+    fun mergeImportedBooksReplacesCoverWhenIncomingPathIsPresent() {
+        val existing = SavedBookRecord(
+            id = "a",
+            title = "Dune",
+            author = "Frank Herbert",
+            coverFilePath = "/old/a.jpg",
+            updatedAtMillis = 1000L
+        )
+        val imported = existing.copy(
+            coverFilePath = "/new/a.jpg",
+            updatedAtMillis = 2000L
+        )
+
+        val result = mergeImportedBooks(existing = listOf(existing), imported = listOf(imported))
+        assertEquals("/new/a.jpg", result.mergedBooks.first().coverFilePath)
+    }
+
+    @Test
+    fun mergeImportedBooksDeduplicatesImportedListByNewerTimestamp() {
+        val older = SavedBookRecord(
+            id = "dup",
+            title = "Old Title",
+            author = "Author",
+            updatedAtMillis = 1000L
+        )
+        val newer = SavedBookRecord(
+            id = "dup",
+            title = "New Title",
+            author = "Author",
+            updatedAtMillis = 4000L
+        )
+
+        val result = mergeImportedBooks(existing = emptyList(), imported = listOf(newer, older))
+        assertEquals(1, result.addedCount)
+        assertEquals(0, result.updatedCount)
+        assertEquals("New Title", result.mergedBooks.first().title)
+    }
+
+    @Test
+    fun defaultLibraryBackupFileNameMatchesExpectedDateFormat() {
+        val name = defaultLibraryBackupFileName()
+        assertTrue(Regex("^abcd_library_backup_\\d{4}-\\d{2}-\\d{2}\\.json$").matches(name))
+    }
+
+    @Test
+    fun formatBackupSummaryMessagesCoverSingularPluralAndMixed() {
+        assertEquals("Exported 1 book to backup.", formatLibraryExportSummary(1))
+        assertEquals("Exported 4 books to backup.", formatLibraryExportSummary(4))
+
+        assertEquals(
+            "Imported 1 book.",
+            formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 1, updatedCount = 0))
+        )
+        assertEquals(
+            "Imported 3 books.",
+            formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 3, updatedCount = 0))
+        )
+        assertEquals(
+            "Updated 1 book from backup.",
+            formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 0, updatedCount = 1))
+        )
+        assertEquals(
+            "Updated 2 books from backup.",
+            formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 0, updatedCount = 2))
+        )
+        assertEquals(
+            "Imported 2 new and updated 1 existing.",
+            formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 2, updatedCount = 1))
+        )
+    }
+}

@@ -123,7 +123,8 @@ data class AppPreferencesState(
     val accentPreset: AccentPreset = AccentPreset.AMBER,
     val matchCoverAccent: Boolean = true,
     val useDynamicColor: Boolean = false,
-    val defaultListeningSpeed: Float = 1.0f
+    val defaultListeningSpeed: Float = 1.0f,
+    val betaUpdatesEnabled: Boolean = false
 )
 
 fun loadAppPreferences(context: Context): AppPreferencesState {
@@ -153,7 +154,8 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         accentPreset = accentPreset,
         matchCoverAccent = prefs.getBoolean("match_cover_accent", true),
         useDynamicColor = prefs.getBoolean("use_dynamic_color", false),
-        defaultListeningSpeed = snapListeningSpeed(prefs.getFloat("default_listening_speed", 1.0f))
+        defaultListeningSpeed = snapListeningSpeed(prefs.getFloat("default_listening_speed", 1.0f)),
+        betaUpdatesEnabled = prefs.getBoolean("beta_updates_enabled", false)
     )
 }
 
@@ -173,6 +175,7 @@ fun saveAppPreferences(context: Context, state: AppPreferencesState) {
         .putBoolean("match_cover_accent", state.matchCoverAccent)
         .putBoolean("use_dynamic_color", state.useDynamicColor)
         .putFloat("default_listening_speed", snapListeningSpeed(state.defaultListeningSpeed))
+        .putBoolean("beta_updates_enabled", state.betaUpdatesEnabled)
         .apply()
 }
 

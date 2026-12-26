@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -27,11 +30,15 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +47,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -74,10 +82,26 @@ fun SettingsScreen(
     settings: AppPreferencesState,
     cacheSizeLabel: String,
     hasDiagnostics: Boolean,
+    savedBookCount: Int,
+    isBusy: Boolean,
+    currentVersionName: String,
+    currentVersionCode: Int,
+    isCheckingUpdate: Boolean,
+    isDownloadingUpdate: Boolean,
+    downloadProgress: Float,
+    availableUpdate: AppUpdateInfo?,
+    showUpdateSheet: Boolean,
     onBack: () -> Unit,
     onUpdateSettings: ((AppPreferencesState) -> AppPreferencesState) -> Unit,
+    onExportLibrary: () -> Unit,
+    onImportLibrary: () -> Unit,
     onClearCache: () -> Unit,
     onCopyDiagnostics: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateSheet: () -> Unit,
+    onDismissUpdateSheet: () -> Unit,
+    onDownloadAndInstallUpdate: (AppUpdateInfo) -> Unit,
+    snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -97,6 +121,7 @@ fun SettingsScreen(
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = Color.Transparent,
+            snackbarHost = snackbarHost,
             topBar = {
                 LargeTopAppBar(
                     title = {
@@ -439,6 +464,31 @@ fun SettingsScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         IslandRow(
+                            title = "Export Library",
+                            summary = {
+                                Text(
+                                    if (savedBookCount == 0) {
+                                        "No books saved yet"
+                                    } else {
+                                        val noun = if (savedBookCount == 1) "book" else "books"
+                                        "Save $savedBookCount $noun, chapters, and summaries to JSON"
+                                    }
+                                )
+                            },
+                            enabled = savedBookCount > 0 && !isBusy,
+                            leading = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
+                            onClick = onExportLibrary
+                        )
+                        IslandRow(
+                            title = "Import Library",
+                            summary = {
+                                Text("Restore or merge books and summaries from a JSON backup")
+                            },
+                            enabled = !isBusy,
+                            leading = { Icon(Icons.Rounded.FileDownload, contentDescription = null) },
+                            onClick = onImportLibrary
+                        )
+                        IslandRow(
                             title = "Cache Used",
                             summary = {
                                 Text(
@@ -457,6 +507,52 @@ fun SettingsScreen(
                             enabled = hasDiagnostics,
                             leading = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
                             onClick = onCopyDiagnostics
+                        )
+                    }
+                }
+
+                item(key = "app_updates") {
+                    SettingsIsland(
+                        title = "App Updates",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        IslandSwitchRow(
+                            title = "Beta updates",
+                            summary = { Text("Include pre-release and branch test builds") },
+                            checked = settings.betaUpdatesEnabled,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(betaUpdatesEnabled = checked) }
+                            },
+                            leading = { Icon(Icons.Rounded.Science, contentDescription = null) }
+                        )
+                        IslandRow(
+                            title = "Check for updates",
+                            summary = {
+                                val text = when {
+                                    isDownloadingUpdate -> {
+                                        val percent = (downloadProgress * 100f).toInt().coerceIn(0, 100)
+                                        "Downloading update... $percent%"
+                                    }
+                                    isCheckingUpdate -> "Checking GitHub Releases..."
+                                    availableUpdate != null -> {
+                                        "Update available: v${availableUpdate.versionName} • Tap to install"
+                                    }
+                                    else -> "Current version: v$currentVersionName (Build $currentVersionCode)"
+                                }
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodyMedium.tabular()
+                                )
+                            },
+                            enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                            leading = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                            onClick = {
+                                if (availableUpdate != null) {
+                                    onOpenUpdateSheet()
+                                } else {
+                                    onCheckForUpdates()
+                                }
+                            }
                         )
                     }
                 }
@@ -682,6 +778,84 @@ fun SettingsScreen(
                     ) {
                         Text("Clear")
                     }
+                }
+            }
+        }
+    }
+
+    if (showUpdateSheet && availableUpdate != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sizeLabel = formatApkSizeMb(availableUpdate.apkSizeBytes)
+        val metaLine = buildList {
+            add("v${availableUpdate.versionName}")
+            if (availableUpdate.versionCode != null) add("Build ${availableUpdate.versionCode}")
+            if (sizeLabel.isNotBlank()) add(sizeLabel)
+        }.joinToString(" • ")
+
+        ModalBottomSheet(
+            onDismissRequest = { if (!isDownloadingUpdate) onDismissUpdateSheet() },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = if (availableUpdate.isPrerelease) "Beta Update Available" else "Update Available",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (availableUpdate.releaseNotes.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = availableUpdate.releaseNotes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (isDownloadingUpdate) {
+                    if (downloadProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onDismissUpdateSheet,
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Text("Later")
+                    }
+                    BouncyPrimaryButton(
+                        text = if (isDownloadingUpdate) "Downloading..." else "Download & Install",
+                        onClick = { onDownloadAndInstallUpdate(availableUpdate) },
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier.weight(1.4f)
+                    )
                 }
             }
         }

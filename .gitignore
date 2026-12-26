@@ -15,3 +15,6 @@
 local.properties
 __pycache__/
 *.pyc
+*.jks
+*.keystore
+keystore.properties

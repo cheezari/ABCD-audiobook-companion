@@ -3,15 +3,20 @@ package com.cheezari.chaptercompanion
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -147,6 +152,81 @@ data class SavedBookRecord(
     }
 }
 
+const val LIBRARY_BACKUP_FORMAT = "abcd_library_backup"
+const val LIBRARY_BACKUP_VERSION = 1
+private const val MAX_IMPORT_BACKUP_BYTES = 25 * 1024 * 1024
+private const val MAX_COVER_BACKUP_BYTES = 1024 * 1024
+
+data class LibraryImportMergeResult(
+    val mergedBooks: List<SavedBookRecord>,
+    val addedCount: Int,
+    val updatedCount: Int
+)
+
+fun mergeImportedBooks(
+    existing: List<SavedBookRecord>,
+    imported: List<SavedBookRecord>
+): LibraryImportMergeResult {
+    val dedupedImported = LinkedHashMap<String, SavedBookRecord>()
+    imported.forEach { book ->
+        val current = dedupedImported[book.id]
+        if (current == null || book.updatedAtMillis >= current.updatedAtMillis) {
+            dedupedImported[book.id] = book
+        }
+    }
+
+    val mergedMap = existing.associateBy { it.id }.toMutableMap()
+    var addedCount = 0
+    var updatedCount = 0
+
+    dedupedImported.values.forEach { incoming ->
+        val existingBook = mergedMap[incoming.id]
+        if (existingBook != null) {
+            val coverPath = incoming.coverFilePath.ifBlank { existingBook.coverFilePath }
+            mergedMap[incoming.id] = incoming.copy(coverFilePath = coverPath)
+            updatedCount += 1
+        } else {
+            mergedMap[incoming.id] = incoming
+            addedCount += 1
+        }
+    }
+
+    return LibraryImportMergeResult(
+        mergedBooks = mergedMap.values.sortedByDescending { it.updatedAtMillis },
+        addedCount = addedCount,
+        updatedCount = updatedCount
+    )
+}
+
+fun defaultLibraryBackupFileName(nowMillis: Long = System.currentTimeMillis()): String {
+    val datePart = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+    return "abcd_library_backup_$datePart.json"
+}
+
+fun formatLibraryExportSummary(bookCount: Int): String {
+    return if (bookCount == 1) {
+        "Exported 1 book to backup."
+    } else {
+        "Exported $bookCount books to backup."
+    }
+}
+
+fun formatLibraryImportSummary(result: LibraryImportMergeResult): String {
+    return when {
+        result.updatedCount == 0 -> {
+            val noun = if (result.addedCount == 1) "book" else "books"
+            "Imported ${result.addedCount} $noun."
+        }
+        result.addedCount == 0 -> {
+            val noun = if (result.updatedCount == 1) "book" else "books"
+            "Updated ${result.updatedCount} $noun from backup."
+        }
+        else -> {
+            "Imported ${result.addedCount} new and updated ${result.updatedCount} existing."
+        }
+    }
+}
+
 private val baseHttpClient: OkHttpClient by lazy { OkHttpClient() }
 
 private fun libraryFile(context: Context): File =
@@ -189,7 +269,9 @@ fun saveSavedBooks(context: Context, books: List<SavedBookRecord>) {
 fun saveCoverBytesToDisk(context: Context, bookId: String, bytes: ByteArray?): String {
     if (bytes == null || bytes.isEmpty()) return ""
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
-    val outFile = File(coversDir(context), "$bookId.jpg")
+    // guard: sanitize imported book IDs to prevent path traversal in cover directory
+    val safeId = bookId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
+    val outFile = File(coversDir(context), "$safeId.jpg")
     try {
         FileOutputStream(outFile).use { fos ->
             decoded.compress(Bitmap.CompressFormat.JPEG, 88, fos)
@@ -198,6 +280,107 @@ fun saveCoverBytesToDisk(context: Context, bookId: String, bytes: ByteArray?): S
         decoded.recycle()
     }
     return outFile.absolutePath
+}
+
+suspend fun exportLibraryBackupToUri(
+    context: Context,
+    books: List<SavedBookRecord>,
+    destUri: Uri
+): Int = withContext(Dispatchers.IO) {
+    val booksArray = JSONArray()
+    books.forEach { book ->
+        val bookJson = book.toJson()
+        // guard: omit internal app file paths from portable backup files
+        bookJson.remove("coverFilePath")
+        if (book.coverFilePath.isNotBlank()) {
+            val coverFile = File(book.coverFilePath)
+            if (coverFile.isFile && coverFile.length() in 1..MAX_COVER_BACKUP_BYTES) {
+                val coverBytes = runCatching { coverFile.readBytes() }.getOrNull()
+                if (coverBytes != null && coverBytes.isNotEmpty()) {
+                    bookJson.put("coverBase64", Base64.encodeToString(coverBytes, Base64.NO_WRAP))
+                }
+            }
+        }
+        booksArray.put(bookJson)
+    }
+
+    val root = JSONObject().apply {
+        put("format", LIBRARY_BACKUP_FORMAT)
+        put("version", LIBRARY_BACKUP_VERSION)
+        put("exportedAtMillis", System.currentTimeMillis())
+        put("books", booksArray)
+    }
+
+    val outputStream = context.contentResolver.openOutputStream(destUri, "wt")
+        ?: context.contentResolver.openOutputStream(destUri)
+        ?: throw IllegalStateException("Could not open backup destination.")
+
+    outputStream.use { out ->
+        out.write(root.toString(2).toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+    books.size
+}
+
+suspend fun importLibraryBackupFromUri(
+    context: Context,
+    sourceUri: Uri
+): List<SavedBookRecord> = withContext(Dispatchers.IO) {
+    val inputStream = context.contentResolver.openInputStream(sourceUri)
+        ?: throw IllegalStateException("Could not open backup file.")
+
+    val rawBytes = inputStream.use { input ->
+        val buffer = ByteArray(8192)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > MAX_IMPORT_BACKUP_BYTES) {
+                throw IllegalArgumentException("Backup file is too large.")
+            }
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+    }
+
+    val trimmed = String(rawBytes, Charsets.UTF_8).trim()
+    if (trimmed.isBlank()) {
+        throw IllegalArgumentException("Backup file is empty.")
+    }
+
+    val booksArray = when {
+        trimmed.startsWith("{") -> {
+            val obj = JSONObject(trimmed)
+            val fmt = obj.optString("format", "")
+            if (fmt.isNotBlank() && fmt != LIBRARY_BACKUP_FORMAT) {
+                throw IllegalArgumentException("Not a valid ABCD library backup file.")
+            }
+            obj.optJSONArray("books")
+                ?: throw IllegalArgumentException("Backup file is missing a books list.")
+        }
+        trimmed.startsWith("[") -> JSONArray(trimmed)
+        else -> throw IllegalArgumentException("Not a valid JSON backup file.")
+    }
+
+    buildList {
+        for (i in 0 until booksArray.length()) {
+            val item = booksArray.optJSONObject(i) ?: continue
+            val parsed = SavedBookRecord.fromJson(item)
+            val safeId = parsed.id.trim().ifBlank { UUID.randomUUID().toString() }
+            val coverBase64 = item.optString("coverBase64", "")
+            val restoredCoverPath = if (coverBase64.isNotBlank()) {
+                runCatching { Base64.decode(coverBase64, Base64.DEFAULT) }
+                    .getOrNull()
+                    ?.let { saveCoverBytesToDisk(context, safeId, it) }
+                    .orEmpty()
+            } else {
+                ""
+            }
+            add(parsed.copy(id = safeId, coverFilePath = restoredCoverPath))
+        }
+    }
 }
 
 suspend fun fetchBookCoverFromOpenLibrary(

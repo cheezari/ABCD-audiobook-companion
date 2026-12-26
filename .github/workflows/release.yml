@@ -1,0 +1,128 @@
+name: Build & Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Semantic version without v prefix (e.g. 1.1.0). Leave blank for auto beta version.'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark release as pre-release (Beta channel)'
+        required: false
+        default: true
+        type: boolean
+      release_notes:
+        description: 'Optional release notes'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute version metadata
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          VERSION_CODE=$((100 + RUN_NUMBER))
+          if [ "$EVENT_NAME" = "push" ]; then
+            VERSION_NAME="${REF_NAME#v}"
+            TAG_NAME="$REF_NAME"
+            if [[ "$TAG_NAME" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
+          else
+            SAFE_BRANCH="$(echo "$REF_NAME" | tr '/_' '--' | tr -cd 'A-Za-z0-9.-')"
+            if [ -z "$INPUT_VERSION_NAME" ]; then
+              VERSION_NAME="1.0.0-beta.${SAFE_BRANCH}.${RUN_NUMBER}"
+            else
+              VERSION_NAME="${INPUT_VERSION_NAME#v}"
+            fi
+            TAG_NAME="v${VERSION_NAME}"
+            IS_PRERELEASE="${INPUT_PRERELEASE:-true}"
+          fi
+
+          APK_NAME="ABCD-v${VERSION_NAME}-vc${VERSION_CODE}.apk"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "Missing required signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD)."
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build signed release APK
+        env:
+          ABCD_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ABCD_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease
+
+      - name: Stage APK artifact
+        env:
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+        run: cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          ARGS=("$TAG_NAME" "$APK_NAME" "--title" "ABCD v${VERSION_NAME}")
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            ARGS+=("--prerelease")
+          fi
+          if [ -n "$RELEASE_NOTES" ]; then
+            ARGS+=("--notes" "$RELEASE_NOTES")
+          else
+            ARGS+=("--generate-notes")
+          fi
+          gh release create "${ARGS[@]}"
