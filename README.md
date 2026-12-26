@@ -17,7 +17,7 @@
 
 ## Overview
 
-ABCD is a summaries-first Android companion for **Voice Audiobook Player**. It reads audiobook metadata and chapter lengths directly over Storage Access Framework without caching audio. It generates spoiler-safe chapter recaps and includes a separate lossless Chapter Injector for `.mp3` and `.m4b` files.
+ABCD is an audiobook companion inspired by [Voice Audiobook Player](https://github.com/PaulWoitaschek/Voice). It reads audiobook metadata and chapter lengths directly over Storage Access Framework without caching audio. It generates spoiler-safe chapter recaps and includes a separate lossless Chapter Injector for `.mp3` and `.m4b` files.
 
 ## Features
 
