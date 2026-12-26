@@ -1,35 +1,26 @@
 package com.cheezari.chaptercompanion
 
-import android.content.Context
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,24 +31,31 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-private enum class AppTab(val label: String) {
-    CHAPTERIZER("Chapterizer"),
-    LIBRARY("Library"),
-    SETTINGS("Settings")
+private sealed interface AppScreen {
+    data object Library : AppScreen
+    data class Book(val bookId: String) : AppScreen
+    data class ChapterInjector(val targetBookId: String?) : AppScreen
+    data object Settings : AppScreen
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // product: clear any leftover injector audio from a prior crash or process kill
+        Thread { clearEphemeralInjectorCache(applicationContext) }.start()
         setContent {
             ChapterDecoderRoot()
         }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            clearEphemeralInjectorCache(applicationContext)
+        }
+        super.onDestroy()
     }
 }
 
@@ -65,1082 +63,533 @@ class MainActivity : ComponentActivity() {
 fun ChapterDecoderRoot() {
     val context = LocalContext.current
     var appSettings by remember { mutableStateOf(loadAppPreferences(context)) }
-    var coverAccentColor by remember { mutableStateOf<Color?>(null) }
 
     AbcdTheme(
         themeMode = appSettings.themeMode,
         accentPreset = appSettings.accentPreset,
-        coverAccentColor = coverAccentColor,
-        matchCoverAccent = appSettings.matchCoverAccent
+        useDynamicColor = appSettings.useDynamicColor
     ) {
         ChapterDecoderApp(
             appSettings = appSettings,
-            onSettingsUpdated = { updated -> appSettings = updated },
-            onCoverAccentExtracted = { seed -> coverAccentColor = seed }
+            onSettingsUpdated = { updated -> appSettings = updated }
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChapterDecoderApp(
     appSettings: AppPreferencesState,
-    onSettingsUpdated: (AppPreferencesState) -> Unit,
-    onCoverAccentExtracted: (Color?) -> Unit
+    onSettingsUpdated: (AppPreferencesState) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    var currentTab by remember { mutableStateOf(AppTab.CHAPTERIZER) }
-
-    // Saved Library state
+    var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Library) }
     var savedBooks by remember { mutableStateOf(loadSavedBooks(context)) }
-    var activeBookId by remember { mutableStateOf(savedBooks.firstOrNull()?.id ?: UUID.randomUUID().toString()) }
-    var currentChapterBookmark by remember {
-        mutableIntStateOf(savedBooks.firstOrNull()?.lastListenedChapter ?: 1)
-    }
-    var hasSelectedSource by remember { mutableStateOf(false) }
-
-    // Manual book lookup fields in Library
-    var manualBookTitle by remember { mutableStateOf("") }
-    var manualBookAuthor by remember { mutableStateOf("") }
-
-    // Cache size state
     var cacheSizeLabel by remember { mutableStateOf(formatCacheSizeLabel(context)) }
 
-    // Raw text states so typing and backspacing are never blocked
-    var noiseDbText by remember(appSettings.defaultNoiseDb) { mutableStateOf(appSettings.defaultNoiseDb.toString()) }
-    var silenceSecText by remember(appSettings.defaultSilenceSec) { mutableStateOf(appSettings.defaultSilenceSec.toString()) }
-    var retriesText by remember(appSettings.maxRetries) { mutableStateOf(appSettings.maxRetries.toString()) }
-    var timeoutSecText by remember(appSettings.timeoutSeconds) { mutableStateOf(appSettings.timeoutSeconds.toString()) }
-
-    val noiseDbError = validateIntRange(noiseDbText, -80, 0, "Noise (dB)")
-    val silenceSecError = validateIntRange(silenceSecText, 1, 60, "Silence (s)")
-    val retriesError = validateIntRange(retriesText, 1, 5, "Retries")
-    val timeoutSecError = validateIntRange(timeoutSecText, 10, 120, "Timeout (s)")
-
-    var cachedInputFile by remember { mutableStateOf<File?>(null) }
-    var cachedOutputFile by remember { mutableStateOf<File?>(null) }
-
-    var fileName by remember { mutableStateOf("No audiobook selected") }
-    var sourceExtension by remember { mutableStateOf("mp3") }
-    var bookTitle by remember { mutableStateOf("") }
-    var bookAuthor by remember { mutableStateOf("") }
-    var activeCoverPath by remember { mutableStateOf("") }
-
-    var pauses by remember { mutableStateOf<List<SilencePause>>(emptyList()) }
-    var lockedChapters by remember { mutableStateOf<List<FinalChapter>>(emptyList()) }
-
-    var summaryText by remember { mutableStateOf("") }
     var lastFfmpegLog by remember { mutableStateOf("") }
     var lastErrorMessage by remember { mutableStateOf("") }
-
     var isBusy by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("") }
+
+    var pendingProbeBookId by remember { mutableStateOf<String?>(null) }
+
+    var injectorTargetBookId by remember { mutableStateOf<String?>(null) }
+    var stagedInputFile by remember { mutableStateOf<File?>(null) }
+    var stagedOutputFile by remember { mutableStateOf<File?>(null) }
+    var injectorFileName by remember { mutableStateOf("") }
+    var injectorExtension by remember { mutableStateOf("mp3") }
+    var injectorTitle by remember { mutableStateOf("") }
+    var injectorAuthor by remember { mutableStateOf("") }
+    var injectorTotalDuration by remember { mutableStateOf<Double?>(null) }
+    var injectorCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var lastExportedChapters by remember { mutableStateOf<List<FinalChapter>>(emptyList()) }
 
     fun refreshCacheLabel() {
         cacheSizeLabel = formatCacheSizeLabel(context)
     }
 
-    fun upsertBookRecord(
-        bookId: String = activeBookId,
-        titleVal: String = bookTitle.ifBlank { fileName.substringBeforeLast('.').ifBlank { "Untitled Book" } },
-        authorVal: String = bookAuthor,
-        srcFileName: String = if (fileName == "No audiobook selected") "" else fileName,
-        srcExt: String = sourceExtension,
-        coverPath: String = activeCoverPath,
-        bookmarkCh: Int = currentChapterBookmark,
-        summaryVal: String = summaryText,
-        chaptersVal: List<FinalChapter> = lockedChapters,
-        newExport: ExportRecord? = null
-    ): SavedBookRecord {
-        val existing = savedBooks.firstOrNull { it.id == bookId }
-        val mergedHistory = if (newExport != null) {
-            listOf(newExport) + (existing?.exportHistory ?: emptyList())
-        } else {
-            existing?.exportHistory ?: emptyList()
-        }
-
-        val record = SavedBookRecord(
-            id = bookId,
-            title = titleVal.trim().ifBlank { "Untitled Book" },
-            author = authorVal.trim(),
-            sourceFileName = srcFileName.ifBlank { existing?.sourceFileName ?: "" },
-            sourceExtension = srcExt.ifBlank { existing?.sourceExtension ?: "mp3" },
-            coverFilePath = coverPath.ifBlank { existing?.coverFilePath ?: "" },
-            lastListenedChapter = bookmarkCh.coerceAtLeast(1),
-            savedSummaryText = summaryVal.ifBlank { existing?.savedSummaryText ?: "" },
-            chapters = if (chaptersVal.isNotEmpty()) chaptersVal else (existing?.chapters ?: emptyList()),
-            exportHistory = mergedHistory,
-            updatedAtMillis = System.currentTimeMillis()
-        )
-
-        val updatedList = (listOf(record) + savedBooks.filterNot { it.id == bookId })
-            .sortedByDescending { it.updatedAtMillis }
-        savedBooks = updatedList
-        saveSavedBooks(context, updatedList)
-        activeBookId = record.id
-        return record
-    }
-
-    val saveCopyLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
-    ) { destUri: Uri? ->
-        val outFile = cachedOutputFile
-        if (destUri != null && outFile != null && outFile.exists()) {
-            isBusy = true
-            statusMessage = "Saving chapterized copy..."
-            scope.launch {
-                try {
-                    exportCacheFileToUri(context, outFile, destUri)
-                    withContext(Dispatchers.IO) { outFile.delete() }
-                    cachedOutputFile = null
-                    lastErrorMessage = ""
-                    val baseName = (bookTitle.ifBlank { fileName.substringBeforeLast('.') })
-                        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                        .trim()
-                        .ifBlank { "Audiobook" }
-                    val rec = ExportRecord(
-                        id = UUID.randomUUID().toString(),
-                        exportedAtMillis = System.currentTimeMillis(),
-                        fileLabel = "${baseName}_Chapterized.$sourceExtension",
-                        chapterCount = lockedChapters.size
-                    )
-                    upsertBookRecord(newExport = rec)
-                    refreshCacheLabel()
-                    statusMessage = "Saved copy. Ready in Voice Audiobook Player."
-                } catch (t: Throwable) {
-                    val errMsg = t.message ?: "Save failed."
-                    lastErrorMessage = errMsg
-                    statusMessage = "Save error: $errMsg"
-                } finally {
-                    isBusy = false
-                }
+    fun showMessage(message: String, isError: Boolean = false) {
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (isError && (lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank())) {
+                    "Diagnostics"
+                } else {
+                    null
+                },
+                duration = if (isError) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                val report = formatDiagnosticReport(
+                    status = message,
+                    sourceExtension = injectorExtension,
+                    chapterCount = lastExportedChapters.size,
+                    ffmpegLog = lastFfmpegLog,
+                    lastError = lastErrorMessage
+                )
+                copyTextToClipboard(context, "ABCD Diagnostics", report)
+                snackbarHostState.showSnackbar("Diagnostics copied to clipboard.")
             }
         }
     }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
+    fun persistBooks(updated: List<SavedBookRecord>) {
+        val sorted = updated.sortedByDescending { it.updatedAtMillis }
+        savedBooks = sorted
+        saveSavedBooks(context, sorted)
+    }
+
+    fun clearInjectorState() {
+        stagedInputFile = null
+        stagedOutputFile = null
+        injectorFileName = ""
+        injectorExtension = "mp3"
+        injectorTitle = ""
+        injectorAuthor = ""
+        injectorTotalDuration = null
+        injectorCoverBytes = null
+        lastExportedChapters = emptyList()
+        scope.launch(Dispatchers.IO) {
+            clearEphemeralInjectorCache(context)
+            withContext(Dispatchers.Main) { refreshCacheLabel() }
+        }
+    }
+
+    fun updateBook(
+        bookId: String,
+        bumpTimestamp: Boolean = true,
+        transform: (SavedBookRecord) -> SavedBookRecord
+    ) {
+        val existing = savedBooks.firstOrNull { it.id == bookId } ?: return
+        val transformed = transform(existing)
+        val updatedRecord = if (bumpTimestamp) {
+            transformed.copy(updatedAtMillis = System.currentTimeMillis())
+        } else {
+            transformed
+        }
+        persistBooks(listOf(updatedRecord) + savedBooks.filterNot { it.id == bookId })
+    }
+
+    val metadataPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
-            val previousInput = cachedInputFile
-            val newId = UUID.randomUUID().toString()
-            activeBookId = newId
-            cachedInputFile = null
-            cachedOutputFile = null
-            bookTitle = ""
-            bookAuthor = ""
-            summaryText = ""
-            activeCoverPath = ""
-            pauses = emptyList()
-            lockedChapters = emptyList()
-            lastErrorMessage = ""
-            lastFfmpegLog = ""
-            currentChapterBookmark = 1
-            onCoverAccentExtracted(null)
-
-            isBusy = true
-            statusMessage = "Staging audiobook in cache..."
-            scope.launch {
-                try {
-                    val (extracted, seedColor, copied, savedCover) = withContext(Dispatchers.IO) {
-                        previousInput?.delete()
-                        val meta = extractAudioMetadata(context, uri)
-                        val staged = copyUriToCache(context, uri, meta.displayName)
-                        var cover = saveCoverBytesToDisk(context, newId, meta.coverBytes)
-                        if (cover.isBlank()) {
-                            val lookupTitle = meta.title.ifBlank { meta.displayName.substringBeforeLast('.') }
-                            cover = fetchBookCoverFromOpenLibrary(
-                                context = context,
-                                bookId = newId,
-                                title = lookupTitle,
-                                author = meta.artist
-                            )
-                        }
-                        val seed = extractSeedColorFromCoverBytes(meta.coverBytes)
-                            ?: if (cover.isNotBlank() && File(cover).exists()) {
-                                extractSeedColorFromCoverBytes(File(cover).readBytes())
-                            } else {
-                                null
-                            }
-                        Quad(meta, seed, staged, cover)
-                    }
-
-                    onCoverAccentExtracted(seedColor)
-                    fileName = extracted.displayName
-                    val ext = extracted.displayName.substringAfterLast('.', missingDelimiterValue = "mp3")
-                        .lowercase(Locale.US)
-                        .ifBlank { "mp3" }
-                    sourceExtension = ext
-                    bookTitle = extracted.title
-                    bookAuthor = extracted.artist
-                    cachedInputFile = copied
-                    activeCoverPath = savedCover
-                    hasSelectedSource = true
-                    upsertBookRecord(
-                        bookId = newId,
-                        titleVal = extracted.title.ifBlank { extracted.displayName.substringBeforeLast('.') },
-                        authorVal = extracted.artist,
-                        srcFileName = extracted.displayName,
-                        srcExt = ext,
-                        coverPath = savedCover,
-                        bookmarkCh = 1,
-                        summaryVal = "",
-                        chaptersVal = emptyList()
-                    )
-                    refreshCacheLabel()
-                    statusMessage = "Ready (${ext.uppercase(Locale.US)}): ${extracted.displayName}"
-                } catch (t: Throwable) {
-                    val errMsg = t.message ?: "Copy error."
-                    lastErrorMessage = errMsg
-                    statusMessage = "Copy error: $errMsg"
-                } finally {
-                    isBusy = false
-                }
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (bookTitle.isNotBlank()) bookTitle else "ABCD Chapter Decoder",
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (bookAuthor.isNotBlank()) bookAuthor else "Calm chapter companion for Voice",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                AppTab.entries.forEach { tab ->
-                    val navIcon = when (tab) {
-                        AppTab.CHAPTERIZER -> Icons.Rounded.GraphicEq
-                        AppTab.LIBRARY -> Icons.AutoMirrored.Rounded.MenuBook
-                        AppTab.SETTINGS -> Icons.Rounded.Settings
-                    }
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = {
-                            if (tab == AppTab.SETTINGS) refreshCacheLabel()
-                            currentTab = tab
-                        },
-                        label = { Text(tab.label) },
-                        icon = { Icon(imageVector = navIcon, contentDescription = null) }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-        ) {
-            if (isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when (currentTab) {
-                    AppTab.SETTINGS -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Appearance",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            Text(text = "Theme", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ThemeModeOption.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = appSettings.themeMode == mode,
-                                        onClick = {
-                                            onSettingsUpdated(
-                                                updateAndSavePreferences(context, appSettings) {
-                                                    it.copy(themeMode = mode)
-                                                }
-                                            )
-                                        },
-                                        label = { Text(mode.label) }
-                                    )
-                                }
-                            }
-
-                            Text(text = "Accent", style = MaterialTheme.typography.titleSmall)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                AccentPreset.entries.take(3).forEach { preset ->
-                                    FilterChip(
-                                        selected = appSettings.accentPreset == preset,
-                                        onClick = {
-                                            onSettingsUpdated(
-                                                updateAndSavePreferences(context, appSettings) {
-                                                    it.copy(accentPreset = preset)
-                                                }
-                                            )
-                                        },
-                                        label = { Text(preset.label, maxLines = 1) }
-                                    )
-                                }
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                AccentPreset.entries.drop(3).forEach { preset ->
-                                    FilterChip(
-                                        selected = appSettings.accentPreset == preset,
-                                        onClick = {
-                                            onSettingsUpdated(
-                                                updateAndSavePreferences(context, appSettings) {
-                                                    it.copy(accentPreset = preset)
-                                                }
-                                            )
-                                        },
-                                        label = { Text(preset.label, maxLines = 1) }
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Match cover accent",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Switch(
-                                    checked = appSettings.matchCoverAccent,
-                                    onCheckedChange = { checked ->
-                                        onSettingsUpdated(
-                                            updateAndSavePreferences(context, appSettings) {
-                                                it.copy(matchCoverAccent = checked)
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Silence & OpenRouter",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            OutlinedTextField(
-                                value = appSettings.openRouterApiKey,
-                                onValueChange = { newKey ->
-                                    onSettingsUpdated(
-                                        updateAndSavePreferences(context, appSettings) {
-                                            it.copy(openRouterApiKey = newKey)
-                                        }
-                                    )
-                                },
-                                label = { Text("OpenRouter API Key") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Use free APIs only",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = if (appSettings.useFreeApisOnly) {
-                                            "Routes through openrouter/free to avoid paid usage."
-                                        } else {
-                                            "Allows paid OpenRouter models via openrouter/auto."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = appSettings.useFreeApisOnly,
-                                    onCheckedChange = { checked ->
-                                        onSettingsUpdated(
-                                            updateAndSavePreferences(context, appSettings) {
-                                                it.copy(useFreeApisOnly = checked)
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    OutlinedTextField(
-                                        value = noiseDbText,
-                                        onValueChange = { raw ->
-                                            noiseDbText = raw
-                                            raw.trim().toIntOrNull()?.takeIf { it in -80..0 }?.let { valid ->
-                                                onSettingsUpdated(
-                                                    updateAndSavePreferences(context, appSettings) {
-                                                        it.copy(defaultNoiseDb = valid)
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        label = { Text("Noise (dB)") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (noiseDbError != null) {
-                                        Text(
-                                            text = noiseDbError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    OutlinedTextField(
-                                        value = silenceSecText,
-                                        onValueChange = { raw ->
-                                            silenceSecText = raw
-                                            raw.trim().toIntOrNull()?.takeIf { it in 1..60 }?.let { valid ->
-                                                onSettingsUpdated(
-                                                    updateAndSavePreferences(context, appSettings) {
-                                                        it.copy(defaultSilenceSec = valid)
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        label = { Text("Silence (s)") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (silenceSecError != null) {
-                                        Text(
-                                            text = silenceSecError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    OutlinedTextField(
-                                        value = retriesText,
-                                        onValueChange = { raw ->
-                                            retriesText = raw
-                                            raw.trim().toIntOrNull()?.takeIf { it in 1..5 }?.let { valid ->
-                                                onSettingsUpdated(
-                                                    updateAndSavePreferences(context, appSettings) {
-                                                        it.copy(maxRetries = valid)
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        label = { Text("Retries") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (retriesError != null) {
-                                        Text(
-                                            text = retriesError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    OutlinedTextField(
-                                        value = timeoutSecText,
-                                        onValueChange = { raw ->
-                                            timeoutSecText = raw
-                                            raw.trim().toIntOrNull()?.takeIf { it in 10..120 }?.let { valid ->
-                                                onSettingsUpdated(
-                                                    updateAndSavePreferences(context, appSettings) {
-                                                        it.copy(timeoutSeconds = valid)
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        label = { Text("Timeout (s)") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (timeoutSecError != null) {
-                                        Text(
-                                            text = timeoutSecError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Cache & Storage",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Cache used: $cacheSizeLabel",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    isBusy = true
-                                    scope.launch {
-                                        try {
-                                            withContext(Dispatchers.IO) { clearAppCacheFiles(context) }
-                                            cachedInputFile = null
-                                            cachedOutputFile = null
-                                            refreshCacheLabel()
-                                            statusMessage = "Cleared cached audio and temporary files."
-                                        } finally {
-                                            isBusy = false
-                                        }
-                                    }
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text("Clear Cache")
-                            }
-                        }
-                    }
-                        }
-                }
-
-                AppTab.LIBRARY -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "Add Book (No Audio Needed)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            OutlinedTextField(
-                                value = manualBookTitle,
-                                onValueChange = { manualBookTitle = it },
-                                label = { Text("Book Title") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = manualBookAuthor,
-                                onValueChange = { manualBookAuthor = it },
-                                label = { Text("Author (Optional)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = {
-                                    val t = manualBookTitle.trim()
-                                    if (t.isBlank()) {
-                                        statusMessage = "Enter a book title first."
-                                        return@Button
-                                    }
-                                    val newId = UUID.randomUUID().toString()
-                                    activeBookId = newId
-                                    bookTitle = t
-                                    bookAuthor = manualBookAuthor.trim()
-                                    currentChapterBookmark = 1
-                                    summaryText = ""
-                                    lockedChapters = emptyList()
-                                    pauses = emptyList()
-                                    cachedInputFile = null
-                                    cachedOutputFile = null
-                                    hasSelectedSource = true
-                                    fileName = "Manual / Audible Entry"
-                                    activeCoverPath = ""
-
-                                    isBusy = true
-                                    statusMessage = "Fetching cover and saving book..."
-                                    scope.launch {
-                                        try {
-                                            val (coverPath, seedColor) = withContext(Dispatchers.IO) {
-                                                val path = fetchBookCoverFromOpenLibrary(
-                                                    context = context,
-                                                    bookId = newId,
-                                                    title = t,
-                                                    author = bookAuthor
-                                                )
-                                                val seed = if (path.isNotBlank() && File(path).exists()) {
-                                                    extractSeedColorFromCoverBytes(File(path).readBytes())
-                                                } else {
-                                                    null
-                                                }
-                                                path to seed
-                                            }
-                                            activeCoverPath = coverPath
-                                            onCoverAccentExtracted(seedColor)
-                                            upsertBookRecord(
-                                                bookId = newId,
-                                                titleVal = t,
-                                                authorVal = bookAuthor,
-                                                srcFileName = "Manual / Audible Entry",
-                                                coverPath = coverPath,
-                                                bookmarkCh = 1,
-                                                summaryVal = "",
-                                                chaptersVal = emptyList()
-                                            )
-                                            manualBookTitle = ""
-                                            manualBookAuthor = ""
-                                            statusMessage = "Added '$t' to Library."
-                                        } finally {
-                                            isBusy = false
-                                        }
-                                    }
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .bouncyPress()
-                            ) {
-                                Text("Save & Fetch Cover")
-                            }
-                        }
-                    }
-
-                    if (savedBooks.isEmpty()) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
-                                Text(
-                                    text = "No saved books yet. Pick an audiobook in Chapterizer or add one above.",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    } else {
-                        savedBooks.forEach { book ->
-                            val bitmap: ImageBitmap? = remember(book.coverFilePath) {
-                                if (book.coverFilePath.isNotBlank() && File(book.coverFilePath).exists()) {
-                                    BitmapFactory.decodeFile(book.coverFilePath)?.asImageBitmap()
-                                } else {
-                                    null
-                                }
-                            }
-                            val formatter = remember {
-                                SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
-                            }
-
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        if (bitmap != null) {
-                                            Surface(
-                                                shape = MaterialTheme.shapes.medium,
-                                                modifier = Modifier.size(64.dp)
-                                            ) {
-                                                Image(
-                                                    bitmap = bitmap,
-                                                    contentDescription = book.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = book.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                maxLines = 2
-                                            )
-                                            if (book.author.isNotBlank()) {
-                                                Text(
-                                                    text = book.author,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Text(
-                                                text = "Ch. ${book.lastListenedChapter}  •  ${book.exportHistory.size} exports",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                val previousInput = cachedInputFile
-                                                cachedInputFile = null
-                                                cachedOutputFile = null
-                                                pauses = emptyList()
-                                                activeBookId = book.id
-                                                bookTitle = book.title
-                                                bookAuthor = book.author
-                                                fileName = book.sourceFileName.ifBlank { "No audiobook selected" }
-                                                sourceExtension = book.sourceExtension
-                                                activeCoverPath = book.coverFilePath
-                                                currentChapterBookmark = book.lastListenedChapter
-                                                summaryText = book.savedSummaryText
-                                                lockedChapters = book.chapters
-                                                hasSelectedSource = true
-                                                lastErrorMessage = ""
-                                                lastFfmpegLog = ""
-                                                currentTab = AppTab.CHAPTERIZER
-                                                statusMessage = "Opened '${book.title}'."
-                                                scope.launch {
-                                                    val seed = withContext(Dispatchers.IO) {
-                                                        previousInput?.delete()
-                                                        if (book.coverFilePath.isNotBlank() && File(book.coverFilePath).exists()) {
-                                                            extractSeedColorFromCoverBytes(File(book.coverFilePath).readBytes())
-                                                        } else {
-                                                            null
-                                                        }
-                                                    }
-                                                    onCoverAccentExtracted(seed)
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .bouncyPress()
-                                        ) {
-                                            Text("Open")
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                val filtered = savedBooks.filterNot { it.id == book.id }
-                                                savedBooks = filtered
-                                                saveSavedBooks(context, filtered)
-                                                if (book.id == activeBookId) {
-                                                    activeBookId = UUID.randomUUID().toString()
-                                                }
-                                                if (book.coverFilePath.isNotBlank() && book.coverFilePath == activeCoverPath) {
-                                                    activeCoverPath = ""
-                                                    onCoverAccentExtracted(null)
-                                                }
-                                                if (book.coverFilePath.isNotBlank()) {
-                                                    scope.launch(Dispatchers.IO) {
-                                                        File(book.coverFilePath).delete()
-                                                    }
-                                                }
-                                                statusMessage = "Removed '${book.title}' from Library."
-                                            },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .bouncyPress()
-                                        ) {
-                                            Text("Remove")
-                                        }
-                                    }
-
-                                    if (book.exportHistory.isNotEmpty()) {
-                                        HorizontalDivider()
-                                        Text(
-                                            text = "Recent Exports",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        book.exportHistory.take(3).forEach { exp ->
-                                            Text(
-                                                text = "${formatter.format(Date(exp.exportedAtMillis))} • ${exp.fileLabel} (${exp.chapterCount} ch)",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
-                }
-
-                AppTab.CHAPTERIZER -> {
-                    ChapterizerTab(
-                        apiKey = appSettings.openRouterApiKey,
-                        useFreeApisOnly = appSettings.useFreeApisOnly,
-                        defaultNoiseDb = appSettings.defaultNoiseDb,
-                        defaultSilenceSec = appSettings.defaultSilenceSec,
-                        maxRetries = appSettings.maxRetries,
-                        timeoutSeconds = appSettings.timeoutSeconds,
-                        cachedInputFile = cachedInputFile,
-                        fileName = fileName,
-                        sourceExtension = sourceExtension,
-                        bookTitle = bookTitle,
-                        bookAuthor = bookAuthor,
-                        coverPath = activeCoverPath,
-                        pauses = pauses,
-                        lockedChapters = lockedChapters,
-                        summaryText = summaryText,
-                        currentChapterBookmark = currentChapterBookmark,
-                        hasSelectedSource = hasSelectedSource,
-                        onPickAudiobookFile = { filePickerLauncher.launch(arrayOf("audio/*")) },
-                        onBookMetadataChanged = { newTitle, newAuthor ->
-                            bookTitle = newTitle
-                            bookAuthor = newAuthor
-                        },
-                        onPausesChanged = { updated -> pauses = updated },
-                        onLockedChaptersChanged = { updated -> lockedChapters = updated },
-                        onSummaryChanged = { updated -> summaryText = updated },
-                        onCurrentChapterBookmarkChange = { nextChapter ->
-                            val safeChapter = nextChapter.coerceAtLeast(1)
-                            currentChapterBookmark = safeChapter
-                            if (hasSelectedSource || savedBooks.any { it.id == activeBookId }) {
-                                upsertBookRecord(bookmarkCh = safeChapter)
-                            }
-                        },
-                        onFfmpegLog = { log -> lastFfmpegLog = log },
-                        onError = { err -> lastErrorMessage = err },
-                        onExportRequested = { builtFile, _, ext, title, origName ->
-                            cachedOutputFile = builtFile
-                            sourceExtension = ext
-                            val baseName = title.ifBlank { origName.substringBeforeLast('.') }
-                                .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                                .trim()
-                                .ifBlank { "Audiobook" }
-                            saveCopyLauncher.launch("${baseName}_Chapterized.$ext")
-                        },
-                        onBookSavedOrUpdated = { title, author, summary, chapters ->
-                            hasSelectedSource = true
-                            upsertBookRecord(
-                                titleVal = title,
-                                authorVal = author,
-                                summaryVal = summary,
-                                chaptersVal = chapters
-                            )
-                        },
-                        onResetSource = {
-                            val previousInput = cachedInputFile
-                            val previousOutput = cachedOutputFile
-                            cachedInputFile = null
-                            cachedOutputFile = null
-                            fileName = "No audiobook selected"
-                            bookTitle = ""
-                            bookAuthor = ""
-                            activeCoverPath = ""
-                            pauses = emptyList()
-                            lockedChapters = emptyList()
-                            summaryText = ""
-                            lastErrorMessage = ""
-                            lastFfmpegLog = ""
-                            currentChapterBookmark = 1
-                            hasSelectedSource = false
-                            onCoverAccentExtracted(null)
-                            scope.launch(Dispatchers.IO) {
-                                previousInput?.delete()
-                                previousOutput?.delete()
-                            }
-                        }
-                    )
-                }
-            }
-            }
-
-            if (statusMessage.isNotBlank() || lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (lastErrorMessage.isNotBlank()) {
-                            MaterialTheme.colorScheme.errorContainer
+        if (uri == null) return@rememberLauncherForActivityResult
+        val targetId = pendingProbeBookId
+        pendingProbeBookId = null
+        isBusy = true
+        lastErrorMessage = ""
+        scope.launch {
+            try {
+                val bookId = targetId ?: UUID.randomUUID().toString()
+                val (meta, coverPath) = withContext(Dispatchers.IO) {
+                    val probed = probeAudioBookMetadata(context, uri)
+                    var cover = saveCoverBytesToDisk(context, bookId, probed.coverBytes)
+                    if (cover.isBlank()) {
+                        val existingCover = savedBooks.firstOrNull { it.id == targetId }?.coverFilePath.orEmpty()
+                        if (existingCover.isNotBlank() && File(existingCover).exists()) {
+                            cover = existingCover
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (statusMessage.isNotBlank()) {
-                            Text(
-                                text = statusMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (lastErrorMessage.isNotBlank()) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-
-                        if (lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    val report = formatDiagnosticReport(
-                                        status = statusMessage,
-                                        sourceExtension = sourceExtension,
-                                        chapterCount = lockedChapters.size,
-                                        ffmpegLog = lastFfmpegLog,
-                                        lastError = lastErrorMessage
-                                    )
-                                    copyTextToClipboard(context, "ABCD Diagnostics", report)
-                                    statusMessage = "Copied diagnostic report to clipboard."
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Copy Diagnostics")
-                            }
+                            val lookupTitle = probed.title.ifBlank { probed.displayName.substringBeforeLast('.') }
+                            cover = fetchBookCoverFromOpenLibrary(context, bookId, lookupTitle, probed.author)
                         }
                     }
+                    probed to cover
                 }
+
+                if (targetId != null) {
+                    updateBook(targetId) { existing ->
+                        existing.copy(
+                            title = existing.title.ifBlank { meta.title.ifBlank { meta.displayName.substringBeforeLast('.') } },
+                            author = existing.author.ifBlank { meta.author },
+                            sourceFileName = meta.displayName,
+                            sourceExtension = meta.extension,
+                            coverFilePath = coverPath.ifBlank { existing.coverFilePath },
+                            totalDurationSeconds = meta.totalDurationSeconds ?: existing.totalDurationSeconds,
+                            chapters = if (meta.chapters.isNotEmpty()) meta.chapters else existing.chapters
+                        )
+                    }
+                    showMessage(
+                        if (meta.chapters.isNotEmpty()) "Updated metadata (${meta.chapters.size} chapters)."
+                        else "Updated audio duration. No embedded chapters found."
+                    )
+                } else {
+                    val newRecord = SavedBookRecord(
+                        id = bookId,
+                        title = meta.title.ifBlank { meta.displayName.substringBeforeLast('.') }.trim().ifBlank { "Untitled Book" },
+                        author = meta.author.trim(),
+                        sourceFileName = meta.displayName,
+                        sourceExtension = meta.extension,
+                        coverFilePath = coverPath,
+                        totalDurationSeconds = meta.totalDurationSeconds,
+                        chapters = meta.chapters,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    persistBooks(listOf(newRecord) + savedBooks)
+                    currentScreen = AppScreen.Book(bookId)
+                    showMessage(
+                        if (meta.chapters.isNotEmpty()) "Added book with ${meta.chapters.size} chapters."
+                        else "Added book. No embedded chapters found."
+                    )
+                }
+                refreshCacheLabel()
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not read audiobook metadata."
+                lastErrorMessage = msg
+                showMessage("Metadata error: $msg", isError = true)
+            } finally {
+                isBusy = false
             }
         }
     }
-}
 
-private data class Quad<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D
-)
-
-private data class AudioMeta(
-    val displayName: String,
-    val title: String,
-    val artist: String,
-    val coverBytes: ByteArray?
-)
-
-private fun extractAudioMetadata(context: Context, uri: Uri): AudioMeta {
-    var displayName = uri.lastPathSegment ?: "Selected Audio"
-    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-        val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-        if (nameIndex >= 0 && cursor.moveToFirst()) {
-            displayName = cursor.getString(nameIndex) ?: displayName
+    val injectorPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isBusy = true
+        lastErrorMessage = ""
+        lastExportedChapters = emptyList()
+        scope.launch {
+            try {
+                val (meta, copied) = withContext(Dispatchers.IO) {
+                    clearEphemeralInjectorCache(context)
+                    val probed = probeAudioBookMetadata(context, uri)
+                    val staged = copyUriToCache(context, uri, probed.displayName)
+                    probed to staged
+                }
+                stagedInputFile = copied
+                stagedOutputFile = null
+                injectorFileName = meta.displayName
+                injectorExtension = meta.extension
+                injectorTitle = meta.title.ifBlank { meta.displayName.substringBeforeLast('.') }
+                injectorAuthor = meta.author
+                injectorTotalDuration = meta.totalDurationSeconds
+                injectorCoverBytes = meta.coverBytes
+                refreshCacheLabel()
+                showMessage("Staged ${meta.extension.uppercase()} file for chapter detection.")
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Staging failed."
+                lastErrorMessage = msg
+                showMessage("Staging error: $msg", isError = true)
+            } finally {
+                isBusy = false
+            }
         }
     }
 
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
-        val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
-        val cover = retriever.embeddedPicture
-        AudioMeta(displayName = displayName, title = title, artist = artist, coverBytes = cover)
-    } catch (_: Throwable) {
-        AudioMeta(displayName = displayName, title = "", artist = "", coverBytes = null)
-    } finally {
-        retriever.release()
+    val saveExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri: Uri? ->
+        val outFile = stagedOutputFile
+        if (destUri == null || outFile == null || !outFile.exists()) return@rememberLauncherForActivityResult
+        isBusy = true
+        scope.launch {
+            try {
+                exportCacheFileToUri(context, outFile, destUri)
+                withContext(Dispatchers.IO) {
+                    outFile.delete()
+                    clearEphemeralInjectorCache(context)
+                }
+                stagedInputFile = null
+                stagedOutputFile = null
+                refreshCacheLabel()
+                showMessage("Saved chapterized copy. Ready in Voice Audiobook Player.")
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Save failed."
+                lastErrorMessage = msg
+                showMessage("Save error: $msg", isError = true)
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    fun openChapterInjector(targetBookId: String?) {
+        injectorTargetBookId = targetBookId
+        val targetBook = targetBookId?.let { id -> savedBooks.firstOrNull { it.id == id } }
+        injectorTitle = targetBook?.title.orEmpty()
+        injectorAuthor = targetBook?.author.orEmpty()
+        lastExportedChapters = emptyList()
+        currentScreen = AppScreen.ChapterInjector(targetBookId)
+    }
+
+    fun navigateBackToLibrary() {
+        if (currentScreen is AppScreen.ChapterInjector) {
+            clearInjectorState()
+        }
+        currentScreen = AppScreen.Library
+    }
+
+    BackHandler(enabled = currentScreen !is AppScreen.Library) {
+        navigateBackToLibrary()
+    }
+
+    val snackbarHost: @Composable () -> Unit = { SnackbarHost(hostState = snackbarHostState) }
+
+    Crossfade(
+        targetState = currentScreen,
+        label = "screen_transition",
+        modifier = Modifier.fillMaxSize()
+    ) { screen ->
+        when (screen) {
+            is AppScreen.Library -> {
+                LibraryScreen(
+                    books = savedBooks,
+                    defaultListeningSpeed = appSettings.defaultListeningSpeed,
+                    matchCoverAccent = appSettings.matchCoverAccent,
+                    isBusy = isBusy,
+                    onOpenBook = { bookId -> currentScreen = AppScreen.Book(bookId) },
+                    onOpenChapterInjector = { targetId -> openChapterInjector(targetId) },
+                    onOpenSettings = {
+                        refreshCacheLabel()
+                        currentScreen = AppScreen.Settings
+                    },
+                    onAddFromAudiobookFile = {
+                        pendingProbeBookId = null
+                        metadataPickerLauncher.launch(arrayOf("audio/*"))
+                    },
+                    onAddManualBook = { title, author ->
+                        val newId = UUID.randomUUID().toString()
+                        isBusy = true
+                        scope.launch {
+                            try {
+                                val coverPath = withContext(Dispatchers.IO) {
+                                    fetchBookCoverFromOpenLibrary(context, newId, title, author)
+                                }
+                                val record = SavedBookRecord(
+                                    id = newId,
+                                    title = title,
+                                    author = author,
+                                    coverFilePath = coverPath,
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                                persistBooks(listOf(record) + savedBooks)
+                                currentScreen = AppScreen.Book(newId)
+                                showMessage("Added book to Library.")
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    },
+                    onUpdateBookMetadata = { bookId, title, author ->
+                        updateBook(bookId) { it.copy(title = title, author = author) }
+                        showMessage("Updated book details.")
+                    },
+                    onRescanBookMetadata = { bookId ->
+                        pendingProbeBookId = bookId
+                        metadataPickerLauncher.launch(arrayOf("audio/*"))
+                    },
+                    onToggleBookRead = { bookId, isRead ->
+                        // ux: keep order when marking read; bump to active when moving back to unread
+                        updateBook(bookId, bumpTimestamp = !isRead) { it.copy(isRead = isRead) }
+                        showMessage(if (isRead) "Marked as read." else "Moved back to Library.")
+                    },
+                    onDeleteBook = { bookId ->
+                        val target = savedBooks.firstOrNull { it.id == bookId }
+                        persistBooks(savedBooks.filterNot { it.id == bookId })
+                        if (target?.coverFilePath?.isNotBlank() == true) {
+                            scope.launch(Dispatchers.IO) { File(target.coverFilePath).delete() }
+                        }
+                        showMessage("Removed book from Library.")
+                    },
+                    snackbarHost = snackbarHost
+                )
+            }
+
+            is AppScreen.Book -> {
+                val book = savedBooks.firstOrNull { it.id == screen.bookId }
+                if (book == null) {
+                    currentScreen = AppScreen.Library
+                } else {
+                    BookScreen(
+                        book = book,
+                        defaultListeningSpeed = appSettings.defaultListeningSpeed,
+                        matchCoverAccent = appSettings.matchCoverAccent,
+                        isBusy = isBusy,
+                        onBack = { navigateBackToLibrary() },
+                        onGenerateSummary = { bookId ->
+                            val target = savedBooks.firstOrNull { it.id == bookId } ?: return@BookScreen
+                            if (appSettings.openRouterApiKey.isBlank()) {
+                                showMessage("Add an OpenRouter API key in Settings first.")
+                                return@BookScreen
+                            }
+                            isBusy = true
+                            lastErrorMessage = ""
+                            scope.launch {
+                                try {
+                                    val generated = executeWithRetry(
+                                        maxRetries = appSettings.maxRetries,
+                                        onRetry = { _, _, _, _ -> }
+                                    ) {
+                                        fetchOpenRouterChapterSummaries(
+                                            apiKey = appSettings.openRouterApiKey.trim(),
+                                            useFreeApisOnly = appSettings.useFreeApisOnly,
+                                            promptStyle = appSettings.summaryPromptStyle,
+                                            customPrompt = appSettings.customSummaryPrompt,
+                                            title = target.title,
+                                            author = target.author,
+                                            timeoutSeconds = appSettings.timeoutSeconds
+                                        )
+                                    }
+                                    updateBook(bookId) { it.copy(savedSummaryText = generated) }
+                                    showMessage("Summary saved to Library.")
+                                } catch (t: Throwable) {
+                                    val msg = t.message ?: "Request failed."
+                                    lastErrorMessage = msg
+                                    showMessage("Summary error: $msg", isError = true)
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        },
+                        onSummaryChanged = { bookId, summary ->
+                            updateBook(bookId) { it.copy(savedSummaryText = summary) }
+                        },
+                        onBookmarkChanged = { bookId, chapter ->
+                            updateBook(bookId) { it.copy(lastListenedChapter = chapter.coerceAtLeast(1)) }
+                        },
+                        onSpeedChanged = { bookId, newSpeed ->
+                            val override = normalizeBookSpeedOverride(newSpeed, appSettings.defaultListeningSpeed)
+                            updateBook(bookId) { it.copy(listeningSpeedOverride = override) }
+                        },
+                        onUpdateMetadata = { bookId, title, author ->
+                            updateBook(bookId) { it.copy(title = title, author = author) }
+                            showMessage("Updated book details.")
+                        },
+                        onRescanAudioMetadata = { bookId ->
+                            pendingProbeBookId = bookId
+                            metadataPickerLauncher.launch(arrayOf("audio/*"))
+                        },
+                        onOpenChapterInjector = { bookId -> openChapterInjector(bookId) },
+                        onToggleBookRead = { bookId, isRead ->
+                            updateBook(bookId, bumpTimestamp = !isRead) { it.copy(isRead = isRead) }
+                            showMessage(if (isRead) "Marked as read." else "Moved back to Library.")
+                        },
+                        onDeleteBook = { bookId ->
+                            val target = savedBooks.firstOrNull { it.id == bookId }
+                            persistBooks(savedBooks.filterNot { it.id == bookId })
+                            if (target?.coverFilePath?.isNotBlank() == true) {
+                                scope.launch(Dispatchers.IO) { File(target.coverFilePath).delete() }
+                            }
+                            currentScreen = AppScreen.Library
+                            showMessage("Removed book from Library.")
+                        },
+                        snackbarHost = snackbarHost
+                    )
+                }
+            }
+
+            is AppScreen.ChapterInjector -> {
+                ChapterInjectorScreen(
+                    defaultNoiseDb = appSettings.defaultNoiseDb,
+                    defaultSilenceSec = appSettings.defaultSilenceSec,
+                    stagedFile = stagedInputFile,
+                    fileName = injectorFileName,
+                    sourceExtension = injectorExtension,
+                    bookTitle = injectorTitle,
+                    bookAuthor = injectorAuthor,
+                    totalDurationSeconds = injectorTotalDuration,
+                    lastExportedChapters = lastExportedChapters,
+                    isExternalBusy = isBusy,
+                    onBack = { navigateBackToLibrary() },
+                    onPickAudiobookFile = { injectorPickerLauncher.launch(arrayOf("audio/*")) },
+                    onExportReady = { builtFile, chapters, ext, title, origName ->
+                        stagedOutputFile = builtFile
+                        lastExportedChapters = chapters
+                        val baseName = title.ifBlank { origName.substringBeforeLast('.') }
+                            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                            .trim()
+                            .ifBlank { "Audiobook" }
+                        saveExportLauncher.launch("${baseName}_Chapterized.$ext")
+                    },
+                    onSaveChaptersToLibrary = { chapters, duration ->
+                        val targetId = injectorTargetBookId
+                        val exportRec = ExportRecord(
+                            id = UUID.randomUUID().toString(),
+                            exportedAtMillis = System.currentTimeMillis(),
+                            fileLabel = "Chapterized.$injectorExtension",
+                            chapterCount = chapters.size
+                        )
+                        if (targetId != null && savedBooks.any { it.id == targetId }) {
+                            updateBook(targetId) { existing ->
+                                existing.copy(
+                                    chapters = chapters,
+                                    totalDurationSeconds = duration ?: existing.totalDurationSeconds,
+                                    exportHistory = listOf(exportRec) + existing.exportHistory
+                                )
+                            }
+                            showMessage("Saved ${chapters.size} chapters to Library.")
+                            clearInjectorState()
+                            currentScreen = AppScreen.Book(targetId)
+                        } else {
+                            val newId = UUID.randomUUID().toString()
+                            val cleanTitle = injectorTitle.trim().ifBlank { "Untitled Book" }
+                            scope.launch {
+                                val coverPath = withContext(Dispatchers.IO) {
+                                    saveCoverBytesToDisk(context, newId, injectorCoverBytes)
+                                        .ifBlank {
+                                            fetchBookCoverFromOpenLibrary(context, newId, cleanTitle, injectorAuthor)
+                                        }
+                                }
+                                val record = SavedBookRecord(
+                                    id = newId,
+                                    title = cleanTitle,
+                                    author = injectorAuthor.trim(),
+                                    sourceFileName = injectorFileName,
+                                    sourceExtension = injectorExtension,
+                                    coverFilePath = coverPath,
+                                    totalDurationSeconds = duration,
+                                    chapters = chapters,
+                                    exportHistory = listOf(exportRec),
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                                persistBooks(listOf(record) + savedBooks)
+                                showMessage("Saved book and ${chapters.size} chapters to Library.")
+                                clearInjectorState()
+                                currentScreen = AppScreen.Book(newId)
+                            }
+                        }
+                    },
+                    onShowMessage = { msg -> showMessage(msg) },
+                    onFfmpegLog = { log -> lastFfmpegLog = log },
+                    onError = { err -> lastErrorMessage = err }
+                )
+            }
+
+            is AppScreen.Settings -> {
+                SettingsScreen(
+                    settings = appSettings,
+                    cacheSizeLabel = cacheSizeLabel,
+                    hasDiagnostics = lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank(),
+                    onBack = { navigateBackToLibrary() },
+                    onUpdateSettings = { transform ->
+                        onSettingsUpdated(updateAndSavePreferences(context, appSettings, transform))
+                    },
+                    onClearCache = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { clearAppCacheFiles(context) }
+                            stagedInputFile = null
+                            stagedOutputFile = null
+                            refreshCacheLabel()
+                            showMessage("Cleared cached temporary files.")
+                        }
+                    },
+                    onCopyDiagnostics = {
+                        val report = formatDiagnosticReport(
+                            status = if (lastErrorMessage.isNotBlank()) "Error" else "OK",
+                            sourceExtension = injectorExtension,
+                            chapterCount = lastExportedChapters.size,
+                            ffmpegLog = lastFfmpegLog,
+                            lastError = lastErrorMessage
+                        )
+                        copyTextToClipboard(context, "ABCD Diagnostics", report)
+                        showMessage("Diagnostics copied to clipboard.")
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -1149,21 +598,30 @@ private val baseOpenRouterHttpClient: OkHttpClient by lazy { OkHttpClient() }
 suspend fun fetchOpenRouterChapterSummaries(
     apiKey: String,
     useFreeApisOnly: Boolean,
+    promptStyle: SummaryPromptStyle,
+    customPrompt: String,
     title: String,
     author: String,
     timeoutSeconds: Int
 ): String = withContext(Dispatchers.IO) {
-    val authorClause = if (author.isNotBlank()) " by $author" else ""
-    val prompt =
-        "Provide a concise, chapter-by-chapter context summary for the well-known book '$title'$authorClause. " +
-                "Format it clearly with Chapter numbers and short summary bullet points so a listener can catch up on context."
+    val prompts = buildOpenRouterSummaryPrompts(
+        style = promptStyle,
+        customPrompt = customPrompt,
+        title = title,
+        author = author
+    )
 
     val payload = JSONObject().apply {
         put("model", resolveOpenRouterModel(useFreeApisOnly))
+        put("temperature", OPENROUTER_SUMMARY_TEMPERATURE)
         put("messages", JSONArray().apply {
             put(JSONObject().apply {
+                put("role", "system")
+                put("content", prompts.systemPrompt)
+            })
+            put(JSONObject().apply {
                 put("role", "user")
-                put("content", prompt)
+                put("content", prompts.userPrompt)
             })
         })
     }

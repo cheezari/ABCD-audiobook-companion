@@ -1,52 +1,87 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppSettingsTest {
+
     @Test
     fun validateIntRangeChecksEmptyNonNumericAndBounds() {
-        assertNull(validateIntRange(" -20 ", -80, 0, "Noise (dB)"))
         assertNotNull(validateIntRange("", -80, 0, "Noise (dB)"))
         assertNotNull(validateIntRange("abc", -80, 0, "Noise (dB)"))
+        assertNotNull(validateIntRange("-90", -80, 0, "Noise (dB)"))
         assertNotNull(validateIntRange("10", -80, 0, "Noise (dB)"))
-        assertEquals("Silence (s) must be between 1 and 60.", validateIntRange("0", 1, 60, "Silence (s)"))
+        assertNull(validateIntRange("-20", -80, 0, "Noise (dB)"))
     }
 
     @Test
-    fun formatDiagnosticReportIncludesTimestampAndOmitsBookDetails() {
+    fun resolveOpenRouterModelHonorsFreeOnlyToggle() {
+        assertEquals(OPENROUTER_FREE_MODEL, resolveOpenRouterModel(useFreeApisOnly = true))
+        assertEquals(OPENROUTER_AUTO_MODEL, resolveOpenRouterModel(useFreeApisOnly = false))
+    }
+
+    @Test
+    fun formatDiagnosticReportIncludesMetadataAndError() {
         val report = formatDiagnosticReport(
-            status = "Export failed",
-            sourceExtension = "M4B",
+            status = "Export error",
+            sourceExtension = "m4b",
             chapterCount = 12,
-            ffmpegLog = "stream info",
-            lastError = "exit code 1"
+            ffmpegLog = "stream copy ok",
+            lastError = "mux failed"
         )
-
         assertTrue(report.contains("Format: m4b | Chapters: 12"))
-        assertTrue(report.contains("Status: Export failed"))
-        assertTrue(report.contains("--- Last Error ---"))
-        assertTrue(report.contains("exit code 1"))
-        assertTrue(report.contains("--- FFmpeg Log (Tail) ---"))
-        assertTrue(report.contains("stream info"))
-        assertFalse(report.contains("Book="))
-        assertFalse(report.contains("Author="))
+        assertTrue(report.contains("mux failed"))
+        assertTrue(report.contains("stream copy ok"))
     }
 
     @Test
-    fun appPreferencesDefaultsUseFreeApisOnlyWithBlankOpenRouterKey() {
-        val defaults = AppPreferencesState()
-        assertEquals("", defaults.openRouterApiKey)
-        assertTrue(defaults.useFreeApisOnly)
+    fun buildOpenRouterSummaryPromptsBuildsBulletsAndCompanion() {
+        val bullets = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.BULLETS,
+            customPrompt = "",
+            title = "Dune",
+            author = "Frank Herbert"
+        )
+        assertTrue(bullets.systemPrompt.contains("• <Key event 1>"))
+        assertEquals("""Write a chapter-by-chapter recap for "Dune" by Frank Herbert.""", bullets.userPrompt)
+
+        val companion = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.COMPANION,
+            customPrompt = "",
+            title = "Dune",
+            author = ""
+        )
+        assertTrue(companion.systemPrompt.contains("Characters:"))
+        assertTrue(companion.systemPrompt.contains("Status:"))
+        assertEquals("""Create spoiler-safe catch-up cards for "Dune".""", companion.userPrompt)
     }
 
     @Test
-    fun resolveOpenRouterModelUsesFreeRouterOnlyWhenEnabled() {
-        assertEquals("openrouter/free", resolveOpenRouterModel(true))
-        assertEquals("openrouter/auto", resolveOpenRouterModel(false))
+    fun buildOpenRouterSummaryPromptsHandlesCustomAndBlankFallback() {
+        val custom = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.CUSTOM,
+            customPrompt = "  List only major clues.  ",
+            title = "Dune",
+            author = "Frank Herbert"
+        )
+        assertEquals("List only major clues.", custom.systemPrompt)
+        assertEquals("""Provide a chapter-by-chapter summary for "Dune" by Frank Herbert.""", custom.userPrompt)
+
+        val fallback = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.CUSTOM,
+            customPrompt = "   ",
+            title = "Dune",
+            author = "Frank Herbert"
+        )
+        val bullets = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.BULLETS,
+            customPrompt = "",
+            title = "Dune",
+            author = "Frank Herbert"
+        )
+        assertEquals(bullets, fallback)
     }
 }

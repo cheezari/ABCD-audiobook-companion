@@ -34,7 +34,10 @@ data class SavedBookRecord(
     val savedSummaryText: String = "",
     val chapters: List<FinalChapter> = emptyList(),
     val exportHistory: List<ExportRecord> = emptyList(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val totalDurationSeconds: Double? = null,
+    val listeningSpeedOverride: Float? = null,
+    val isRead: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -46,11 +49,21 @@ data class SavedBookRecord(
         put("lastListenedChapter", lastListenedChapter)
         put("savedSummaryText", savedSummaryText)
         put("updatedAtMillis", updatedAtMillis)
+        put("isRead", isRead)
+        if (totalDurationSeconds != null && totalDurationSeconds.isFinite() && totalDurationSeconds > 0.0) {
+            put("totalDurationSeconds", totalDurationSeconds)
+        }
+        if (listeningSpeedOverride != null && listeningSpeedOverride.isFinite()) {
+            put("listeningSpeedOverride", snapListeningSpeed(listeningSpeedOverride).toDouble())
+        }
         put("chapters", JSONArray().apply {
             chapters.forEach { ch ->
                 put(JSONObject().apply {
                     put("startSeconds", ch.startSeconds)
                     put("title", ch.title)
+                    if (ch.durationSeconds != null && ch.durationSeconds.isFinite() && ch.durationSeconds >= 0.0) {
+                        put("durationSeconds", ch.durationSeconds)
+                    }
                 })
             }
         })
@@ -76,7 +89,13 @@ data class SavedBookRecord(
                         FinalChapter(
                             startSeconds = item.optDouble("startSeconds", 0.0)
                                 .takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-                            title = item.optString("title", "Chapter ${i + 1}")
+                            title = item.optString("title", "Chapter ${i + 1}"),
+                            durationSeconds = if (item.has("durationSeconds") && !item.isNull("durationSeconds")) {
+                                item.optDouble("durationSeconds")
+                                    .takeIf { it.isFinite() && it >= 0.0 }
+                            } else {
+                                null
+                            }
                         )
                     )
                 }
@@ -108,7 +127,21 @@ data class SavedBookRecord(
                 savedSummaryText = obj.optString("savedSummaryText", ""),
                 chapters = parsedChapters,
                 exportHistory = parsedHistory,
-                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                totalDurationSeconds = if (obj.has("totalDurationSeconds") && !obj.isNull("totalDurationSeconds")) {
+                    obj.optDouble("totalDurationSeconds")
+                        .takeIf { it.isFinite() && it > 0.0 }
+                } else {
+                    null
+                },
+                listeningSpeedOverride = if (obj.has("listeningSpeedOverride") && !obj.isNull("listeningSpeedOverride")) {
+                    obj.optDouble("listeningSpeedOverride")
+                        .takeIf { it.isFinite() }
+                        ?.let { snapListeningSpeed(it.toFloat()) }
+                } else {
+                    null
+                },
+                isRead = obj.optBoolean("isRead", false)
             )
         }
     }

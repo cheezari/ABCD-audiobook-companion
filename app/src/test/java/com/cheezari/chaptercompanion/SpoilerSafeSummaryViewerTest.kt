@@ -1,54 +1,124 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SpoilerSafeSummaryViewerTest {
-    @Test
-    fun parseChapterSummarySectionsStripsMultipleHashesAndBold() {
-        val raw = """
-            ### Chapter 1: Arrival
-            The ship lands.
-            **Chapter 2: Departure**
-            The crew leaves.
-        """.trimIndent()
-
-        val sections = parseChapterSummarySections(raw)
-
-        assertEquals(2, sections.size)
-        assertEquals("Chapter 1: Arrival", sections[0].heading)
-        assertEquals(1, sections[0].chapterNumber)
-        assertEquals("Chapter 2: Departure", sections[1].heading)
-        assertEquals(2, sections[1].chapterNumber)
-    }
 
     @Test
-    fun parseChapterSummarySectionsKeepsUnnumberedTrailingSectionAfterSkippedNumbers() {
+    fun parseChapterSummarySectionsExtractsHeadingsAndNumbers() {
         val raw = """
-            Prologue
-            A quiet opening.
-            Chapter 5: Turning Point
-            Everything shifts.
+            ## Prologue
+            Before the journey begins.
+
+            **Chapter 1: Departure**
+            They leave the village.
+
+            Chapter 2: The Crossing
+            A storm hits the river.
+
             Epilogue
-            A final reflection.
+            Years later, peace returns.
         """.trimIndent()
 
         val sections = parseChapterSummarySections(raw)
-
-        assertEquals(3, sections.size)
+        assertEquals(4, sections.size)
         assertEquals(1, sections[0].chapterNumber)
-        assertEquals(5, sections[1].chapterNumber)
-        assertEquals(6, sections[2].chapterNumber)
+        assertEquals("Prologue", sections[0].heading)
+        assertEquals(1, sections[1].chapterNumber)
+        assertEquals("Chapter 1: Departure", sections[1].heading)
+        assertEquals(2, sections[2].chapterNumber)
+        assertEquals(4, sections[3].chapterNumber)
+        assertEquals("Epilogue", sections[3].heading)
     }
 
     @Test
-    fun parseChapterSummarySectionsHandlesEmptyAndPlainText() {
-        assertTrue(parseChapterSummarySections("   ").isEmpty())
+    fun resolveChapterDurationsSkipsIntroAndCreditsAndMatchesNumberedAndSpecialChapters() {
+        val sections = listOf(
+            ChapterSummarySection(1, "Prologue", "Opening."),
+            ChapterSummarySection(1, "Chapter 1: Awakening", "First."),
+            ChapterSummarySection(2, "Chapter 2: Journey", "Second."),
+            ChapterSummarySection(4, "Epilogue", "Ending.")
+        )
+        val audioChapters = listOf(
+            FinalChapter(0.0, "Opening Credits", 45.0),
+            FinalChapter(45.0, "Intro", 30.0),
+            FinalChapter(75.0, "Prologue", 300.0),
+            FinalChapter(375.0, "Chapter 1", 1200.0),
+            FinalChapter(1575.0, "Chapter 2", 1500.0),
+            FinalChapter(3075.0, "Epilogue", 400.0),
+            FinalChapter(3475.0, "Closing Credits", 90.0)
+        )
 
-        val plain = parseChapterSummarySections("Just a short overview without headers.")
-        assertEquals(1, plain.size)
-        assertEquals(1, plain[0].chapterNumber)
-        assertEquals("Just a short overview without headers.", plain[0].body)
+        val mapped = resolveChapterDurationsForSummaries(sections, audioChapters)
+        assertEquals(300.0, mapped[0]!!, 0.001)
+        assertEquals(1200.0, mapped[1]!!, 0.001)
+        assertEquals(1500.0, mapped[2]!!, 0.001)
+        assertEquals(400.0, mapped[3]!!, 0.001)
+    }
+
+    @Test
+    fun resolveChapterDurationsFallsBackToOrdinalWhenAudioTitlesAreGeneric() {
+        val sections = listOf(
+            ChapterSummarySection(1, "Chapter 1: Beginning", "One."),
+            ChapterSummarySection(2, "Chapter 2: Middle", "Two.")
+        )
+        val audioChapters = listOf(
+            FinalChapter(0.0, "Intro", 60.0),
+            FinalChapter(60.0, "Track A", 900.0),
+            FinalChapter(960.0, "Track B", 1100.0)
+        )
+        val mapped = resolveChapterDurationsForSummaries(sections, audioChapters)
+        assertEquals(900.0, mapped[0]!!, 0.001)
+        assertEquals(1100.0, mapped[1]!!, 0.001)
+    }
+
+    @Test
+    fun resolveChapterDurationsReturnsEmptyWhenNoDurationsExist() {
+        val sections = listOf(ChapterSummarySection(1, "Chapter 1", "Body."))
+        val audioChapters = listOf(FinalChapter(0.0, "Chapter 1", durationSeconds = null))
+        assertNull(resolveChapterDurationsForSummaries(sections, audioChapters)[0])
+    }
+
+    @Test
+    fun findSectionIndexForChapterHandlesExactGapAndEmptyLists() {
+        assertEquals(0, findSectionIndexForChapter(emptyList(), 5))
+        val sections = listOf(
+            ChapterSummarySection(1, "Chapter 1", "One."),
+            ChapterSummarySection(3, "Chapter 3", "Three."),
+            ChapterSummarySection(5, "Chapter 5", "Five.")
+        )
+        assertEquals(0, findSectionIndexForChapter(sections, 0))
+        assertEquals(0, findSectionIndexForChapter(sections, 1))
+        assertEquals(0, findSectionIndexForChapter(sections, 2))
+        assertEquals(1, findSectionIndexForChapter(sections, 3))
+        assertEquals(1, findSectionIndexForChapter(sections, 4))
+        assertEquals(2, findSectionIndexForChapter(sections, 9))
+    }
+
+    @Test
+    fun parseChapterSummarySectionsDropsIntroChatterAndStripsBoldMarkers() {
+        val raw = """
+            Sure! Here is a **spoiler-safe** recap for you:
+
+            **Chapter 1: **The Beginning****
+            **Alice** arrives at the harbor.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(1, sections.size)
+        assertEquals(1, sections[0].chapterNumber)
+        assertEquals("Chapter 1: The Beginning", sections[0].heading)
+        assertEquals("Alice arrives at the harbor.", sections[0].body)
+    }
+
+    @Test
+    fun parseChapterSummarySectionsPreservesUnheadedPlainNotes() {
+        val raw = "Just a **quick** pasted note without headings."
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(1, sections.size)
+        assertEquals("Summary", sections[0].heading)
+        assertEquals("Just a quick pasted note without headings.", sections[0].body)
     }
 }

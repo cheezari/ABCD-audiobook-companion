@@ -2,13 +2,16 @@ package com.cheezari.chaptercompanion
 
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -50,7 +53,7 @@ object ExpressiveMotion {
 
 fun Modifier.bouncyPress(
     interactionSource: MutableInteractionSource? = null,
-    pressedScale: Float = 0.95f
+    pressedScale: Float = 0.96f
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val isPressed by source.collectIsPressedAsState()
@@ -67,16 +70,24 @@ fun Modifier.bouncyPress(
 
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
+fun TextStyle.bookText(): TextStyle = copy(fontFamily = FontFamily.Serif)
+
 fun buildAppTypography(baseFamily: FontFamily = FontFamily.SansSerif): Typography {
     return Typography(
+        displaySmall = TextStyle(
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 32.sp,
+            lineHeight = 38.sp
+        ),
         headlineSmall = TextStyle(
-            fontFamily = baseFamily,
+            fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
             fontSize = 24.sp,
             lineHeight = 30.sp
         ),
         titleLarge = TextStyle(
-            fontFamily = baseFamily,
+            fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
             fontSize = 20.sp,
             lineHeight = 26.sp
@@ -92,6 +103,12 @@ fun buildAppTypography(baseFamily: FontFamily = FontFamily.SansSerif): Typograph
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             lineHeight = 20.sp
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = baseFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 22.sp
         ),
         bodyMedium = TextStyle(
             fontFamily = baseFamily,
@@ -110,15 +127,21 @@ fun buildAppTypography(baseFamily: FontFamily = FontFamily.SansSerif): Typograph
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
             lineHeight = 20.sp
+        ),
+        labelMedium = TextStyle(
+            fontFamily = baseFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
         )
     )
 }
 
 val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(24.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
@@ -137,48 +160,122 @@ fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
     return Color(swatch.rgb)
 }
 
-private fun buildCalmLightScheme(seed: Color) = lightColorScheme(
-    primary = seed,
-    onPrimary = if (seed.luminance() > 0.45f) Color(0xFF1A1916) else Color(0xFFFFFFFF),
-    primaryContainer = seed.copy(alpha = 0.16f),
-    onPrimaryContainer = Color(0xFF1A1916),
-    secondary = Color(0xFF4F5866),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE8ECEF),
-    onSecondaryContainer = Color(0xFF1A1D22),
-    background = Color(0xFFF7F5F0),
-    onBackground = Color(0xFF1B1A17),
-    surface = Color(0xFFF7F5F0),
-    onSurface = Color(0xFF1B1A17),
-    surfaceVariant = Color(0xFFEDE9E0),
-    onSurfaceVariant = Color(0xFF4A4740),
-    outline = Color(0xFF837E74)
-)
+private fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {
+    val lum = seed.luminance()
+    return when {
+        // ux: lift very dark cover accents on dark surfaces so text and badges stay legible
+        isDark && lum < 0.2f -> Color(
+            red = (seed.red + (1f - seed.red) * 0.45f).coerceIn(0f, 1f),
+            green = (seed.green + (1f - seed.green) * 0.45f).coerceIn(0f, 1f),
+            blue = (seed.blue + (1f - seed.blue) * 0.45f).coerceIn(0f, 1f)
+        )
+        // ux: deepen very bright cover accents on light surfaces to preserve contrast
+        !isDark && lum > 0.65f -> Color(
+            red = (seed.red * 0.58f).coerceIn(0f, 1f),
+            green = (seed.green * 0.58f).coerceIn(0f, 1f),
+            blue = (seed.blue * 0.58f).coerceIn(0f, 1f)
+        )
+        else -> seed
+    }
+}
 
-private fun buildCalmDarkScheme(seed: Color) = darkColorScheme(
-    primary = seed,
-    onPrimary = if (seed.luminance() > 0.45f) Color(0xFF1A1916) else Color(0xFFFFFFFF),
-    primaryContainer = seed.copy(alpha = 0.24f),
-    onPrimaryContainer = Color(0xFFF5F2EB),
-    secondary = Color(0xFFA9B4C4),
-    onSecondary = Color(0xFF161A20),
-    secondaryContainer = Color(0xFF23272F),
-    onSecondaryContainer = Color(0xFFE4E7EC),
-    background = Color(0xFF141517),
-    onBackground = Color(0xFFECE9E2),
-    surface = Color(0xFF141517),
-    onSurface = Color(0xFFECE9E2),
-    surfaceVariant = Color(0xFF1E2025),
-    onSurfaceVariant = Color(0xFFC2BEB4),
-    outline = Color(0xFF77736A)
-)
+private fun buildCalmLightScheme(rawSeed: Color): ColorScheme {
+    val seed = ensureReadableAccent(rawSeed, isDark = false)
+    val onSeed = if (seed.luminance() > 0.45f) Color(0xFF1A1916) else Color(0xFFFFFFFF)
+    val container = Color(
+        red = seed.red * 0.16f + 0.97f * 0.84f,
+        green = seed.green * 0.16f + 0.96f * 0.84f,
+        blue = seed.blue * 0.16f + 0.94f * 0.84f
+    )
+    return lightColorScheme(
+        primary = seed,
+        onPrimary = onSeed,
+        primaryContainer = container,
+        onPrimaryContainer = Color(0xFF1A1916),
+        secondary = Color(0xFF4F5866),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFE6E9EF),
+        onSecondaryContainer = Color(0xFF1A1D22),
+        tertiary = Color(0xFF6B5B7B),
+        onTertiary = Color(0xFFFFFFFF),
+        tertiaryContainer = Color(0xFFEEE8F4),
+        onTertiaryContainer = Color(0xFF21182B),
+        background = Color(0xFFF7F5F0),
+        onBackground = Color(0xFF1B1A17),
+        surface = Color(0xFFF7F5F0),
+        onSurface = Color(0xFF1B1A17),
+        surfaceVariant = Color(0xFFEDE9E0),
+        onSurfaceVariant = Color(0xFF4A4740),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF4F1EA),
+        surfaceContainer = Color(0xFFEEEAE1),
+        surfaceContainerHigh = Color(0xFFE8E3D8),
+        surfaceContainerHighest = Color(0xFFE1DCD0),
+        outline = Color(0xFF837E74),
+        outlineVariant = Color(0xFFD2CCC0)
+    )
+}
+
+private fun buildCalmDarkScheme(rawSeed: Color): ColorScheme {
+    val seed = ensureReadableAccent(rawSeed, isDark = true)
+    val onSeed = if (seed.luminance() > 0.45f) Color(0xFF161513) else Color(0xFFFFFFFF)
+    val container = Color(
+        red = seed.red * 0.24f + 0.10f * 0.76f,
+        green = seed.green * 0.24f + 0.11f * 0.76f,
+        blue = seed.blue * 0.24f + 0.13f * 0.76f
+    )
+    return darkColorScheme(
+        primary = seed,
+        onPrimary = onSeed,
+        primaryContainer = container,
+        onPrimaryContainer = Color(0xFFF5F2EB),
+        secondary = Color(0xFFA9B4C4),
+        onSecondary = Color(0xFF161A20),
+        secondaryContainer = Color(0xFF252932),
+        onSecondaryContainer = Color(0xFFE4E7EC),
+        tertiary = Color(0xFFC6B6D9),
+        onTertiary = Color(0xFF2B2038),
+        tertiaryContainer = Color(0xFF332840),
+        onTertiaryContainer = Color(0xFFECE4F5),
+        background = Color(0xFF121316),
+        onBackground = Color(0xFFECE9E2),
+        surface = Color(0xFF121316),
+        onSurface = Color(0xFFECE9E2),
+        surfaceVariant = Color(0xFF1E2025),
+        onSurfaceVariant = Color(0xFFC2BEB4),
+        surfaceContainerLowest = Color(0xFF0D0E10),
+        surfaceContainerLow = Color(0xFF18191D),
+        surfaceContainer = Color(0xFF1D1F24),
+        surfaceContainerHigh = Color(0xFF25272E),
+        surfaceContainerHighest = Color(0xFF2F323A),
+        outline = Color(0xFF77736A),
+        outlineVariant = Color(0xFF3D3B36)
+    )
+}
+
+@Composable
+private fun animateAbcdColorScheme(target: ColorScheme): ColorScheme {
+    val spec = tween<Color>(durationMillis = 350)
+    val primary by animateColorAsState(target.primary, spec, label = "primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "onPrimaryContainer")
+    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, spec, label = "tertiaryContainer")
+    val onTertiaryContainer by animateColorAsState(target.onTertiaryContainer, spec, label = "onTertiaryContainer")
+    return target.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer
+    )
+}
 
 @Composable
 fun AbcdTheme(
     themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
     accentPreset: AccentPreset = AccentPreset.AMBER,
-    coverAccentColor: Color? = null,
-    matchCoverAccent: Boolean = true,
     useDynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -194,21 +291,37 @@ fun AbcdTheme(
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         else -> {
-            val activeSeed = if (matchCoverAccent && coverAccentColor != null) {
-                coverAccentColor
-            } else {
-                Color(accentPreset.hexColor)
-            }
-            if (useDark) buildCalmDarkScheme(activeSeed) else buildCalmLightScheme(activeSeed)
+            val seed = Color(accentPreset.hexColor)
+            if (useDark) buildCalmDarkScheme(seed) else buildCalmLightScheme(seed)
         }
     }
 
-    val typography = buildAppTypography(baseFamily = FontFamily.SansSerif)
-
     MaterialTheme(
-        colorScheme = colorScheme,
-        typography = typography,
+        colorScheme = animateAbcdColorScheme(colorScheme),
+        typography = buildAppTypography(baseFamily = FontFamily.SansSerif),
         shapes = ExpressiveShapes,
+        content = content
+    )
+}
+
+// ux: scope cover accents to book cards and BookScreen so app chrome keeps the user palette
+@Composable
+fun CoverTheme(
+    coverAccentColor: Color?,
+    enabled: Boolean,
+    content: @Composable () -> Unit
+) {
+    val currentScheme = MaterialTheme.colorScheme
+    val isDark = currentScheme.surface.luminance() < 0.5f
+    val targetScheme = if (enabled && coverAccentColor != null) {
+        if (isDark) buildCalmDarkScheme(coverAccentColor) else buildCalmLightScheme(coverAccentColor)
+    } else {
+        currentScheme
+    }
+    MaterialTheme(
+        colorScheme = animateAbcdColorScheme(targetScheme),
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
         content = content
     )
 }

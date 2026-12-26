@@ -1,51 +1,313 @@
 package com.cheezari.chaptercompanion
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.contentColorFor
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
+
+fun segmentedShape(index: Int, count: Int): RoundedCornerShape {
+    val outer = 20.dp
+    val inner = 6.dp
+    return when {
+        count <= 1 -> RoundedCornerShape(outer)
+        index == 0 -> RoundedCornerShape(
+            topStart = outer,
+            topEnd = outer,
+            bottomStart = inner,
+            bottomEnd = inner
+        )
+        index == count - 1 -> RoundedCornerShape(
+            topStart = inner,
+            topEnd = inner,
+            bottomStart = outer,
+            bottomEnd = outer
+        )
+        else -> RoundedCornerShape(inner)
+    }
+}
+
+@Composable
+fun AuroraBackground(
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val primaryAlpha = if (isDark) 0.24f else 0.42f
+    val tertiaryAlpha = if (isDark) 0.18f else 0.30f
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(color = colors.background)
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    colors.primaryContainer.copy(alpha = primaryAlpha),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.18f, size.height * 0.08f),
+                radius = size.maxDimension * 0.72f
+            )
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    colors.tertiaryContainer.copy(alpha = tertiaryAlpha),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.88f, size.height * 0.30f),
+                radius = size.maxDimension * 0.65f
+            )
+        )
+    }
+}
+
+@Composable
+fun SettingsIsland(
+    title: String,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    contentColor: Color = contentColorFor(containerColor),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = containerColor,
+        contentColor = contentColor
+    ) {
+        Column(modifier = Modifier.padding(vertical = 20.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .semantics { heading() }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun IslandRow(
+    title: String,
+    onClick: () -> Unit,
+    leading: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    summary: (@Composable () -> Unit)? = null,
+    trailing: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null
+        )
+    }
+) {
+    val alpha = if (enabled) 1f else 0.5f
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides LocalContentColor.current.copy(alpha = alpha)) {
+            leading()
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (summary != null) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides LocalContentColor.current.copy(alpha = 0.8f * alpha),
+                            content = summary
+                        )
+                    }
+                }
+            }
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun IslandSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    leading: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    summary: (@Composable () -> Unit)? = null
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        leading()
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (summary != null) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides LocalContentColor.current.copy(alpha = 0.8f),
+                        content = summary
+                    )
+                }
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            thumbContent = {
+                AnimatedVisibility(
+                    visible = checked,
+                    enter = scaleIn(
+                        spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium)
+                    ) + fadeIn(),
+                    exit = scaleOut() + fadeOut()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun ShapedBadge(
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    size: Dp = 40.dp,
+    content: @Composable () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .background(color = containerColor, shape = shape)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            content()
+        }
+    }
+}
 
 @Composable
 fun BouncyPrimaryButton(
@@ -292,5 +554,135 @@ fun ExpressiveWaveProgress(
             style = MaterialTheme.typography.bodySmall.tabular(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ListeningSpeedSheet(
+    title: String,
+    speed: Float,
+    totalDurationSeconds: Double?,
+    defaultSpeedForReset: Float?,
+    onSpeedChange: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val snapped = snapListeningSpeed(speed)
+    val speedLabel = formatSpeedLabel(snapped)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = speedLabel,
+                style = MaterialTheme.typography.displaySmall.tabular().copy(
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            if (totalDurationSeconds != null && totalDurationSeconds > 0.0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val adjusted = adjustDurationForSpeed(totalDurationSeconds, snapped)
+                val saved = (totalDurationSeconds - adjusted).coerceAtLeast(0.0)
+                val durationSummary = if (saved >= 60.0) {
+                    "${formatCompactDuration(adjusted)} • saves ${formatCompactDuration(saved)}"
+                } else {
+                    "${formatCompactDuration(adjusted)} total"
+                }
+                Text(
+                    text = durationSummary,
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilledTonalIconButton(
+                    onClick = { onSpeedChange(snapListeningSpeed(snapped - LISTENING_SPEED_STEP)) },
+                    enabled = snapped > MIN_LISTENING_SPEED,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Decrease speed"
+                    )
+                }
+
+                Slider(
+                    value = snapped,
+                    onValueChange = { raw -> onSpeedChange(snapListeningSpeed(raw)) },
+                    valueRange = MIN_LISTENING_SPEED..MAX_LISTENING_SPEED,
+                    steps = 29,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .semantics { stateDescription = speedLabel }
+                )
+
+                FilledTonalIconButton(
+                    onClick = { onSpeedChange(snapListeningSpeed(snapped + LISTENING_SPEED_STEP)) },
+                    enabled = snapped < MAX_LISTENING_SPEED,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase speed"
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                LISTENING_SPEED_PRESETS.forEachIndexed { index, preset ->
+                    SegmentedButton(
+                        selected = abs(snapped - preset) < 0.01f,
+                        onClick = { onSpeedChange(preset) },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = LISTENING_SPEED_PRESETS.size
+                        ),
+                        icon = {},
+                        label = {
+                            Text(
+                                text = formatSpeedLabel(preset).removeSuffix("×"),
+                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+            }
+
+            if (defaultSpeedForReset != null && abs(snapped - snapListeningSpeed(defaultSpeedForReset)) >= 0.01f) {
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = { onSpeedChange(snapListeningSpeed(defaultSpeedForReset)) }) {
+                    Text("Reset to default (${formatSpeedLabel(defaultSpeedForReset)})")
+                }
+            }
+        }
     }
 }
