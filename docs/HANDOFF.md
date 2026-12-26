@@ -7,6 +7,7 @@ Use this file to pass active context between sessions and AI agents. Keep it sho
 - **Branch:** `main` (pushed at `c659091`, release tag `v1.1.3` pushed to trigger GitHub Actions `Build & Release APK`).
 - **Local unstaged IDE files (keep out of commits):** `.idea/deploymentTargetSelector.xml` (Run target dropdown) and `gradle.properties` (`org.gradle.tooling.parallel=true`).
 - **Docs sync:** Updated `README.md`, `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `.agents/skills/handoff/SKILL.md`, `.agents/skills/architecture/SKILL.md`, and the GitHub repository description.
+- **Release notes:** Updated GitHub Releases `v1.1.0`–`v1.1.3` with `### What's New` bullet lists plus full changelog links, and updated `.github/workflows/release.yml` to append the generated changelog to annotated tag notes automatically.
 
 ## Last verified state
 

@@ -15,7 +15,8 @@ ABCD keeps handover state and docs in sync so every agent and listener sees the 
 4. `README.md` — user-facing features, build/release notes, and project structure table.
 5. `.agents/skills/architecture/SKILL.md` — update when source files are added, moved, or removed.
 6. GitHub repository description — check with `gh repo view cheezari/ABCD-audiobook-companion --json description`. Update with `gh repo edit` when user-facing capabilities change.
-7. `$(git rev-parse --git-dir)/council.md` — active branch review ledger (never committed, managed by `council`).
+7. Release notes — when tagging a release (`v*`), put a `### What's New` bullet-point overview in the annotated tag message. `.github/workflows/release.yml` appends the full changelog automatically.
+8. `$(git rev-parse --git-dir)/council.md` — active branch review ledger (never committed, managed by `council`).
 
 ## Steps
 
@@ -26,4 +27,5 @@ ABCD keeps handover state and docs in sync so every agent and listener sees the 
 5. Update `docs/PROJECT_SPEC.md` and `.agents/skills/architecture/SKILL.md` if scope, architecture, files, or defaults changed.
 6. Update `README.md` if user-facing features, settings, build/release notes, or source files changed.
 7. Check the GitHub repository description with `gh repo view` and update it with `gh repo edit` if needed.
-8. Keep all docs in Simplified Technical English (short sentences, active voice).
+8. When releasing a new version, create an annotated tag (`git tag -a vX.Y.Z -m "..."`) with a `### What's New` bullet list of listener-facing changes. After GitHub Actions publishes the release, verify the notes include the bullets and full changelog with `gh release view`.
+9. Keep all docs in Simplified Technical English (short sentences, active voice).

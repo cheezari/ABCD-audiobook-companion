@@ -35,6 +35,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -125,7 +127,7 @@ jobs:
           IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          if [ -z "$RELEASE_NOTES" ] && [ "$(git cat-file -t "$TAG_NAME" 2>/dev/null || true)" = "tag" ]; then
+          if [ -z "$RELEASE_NOTES" ] && [ "$(git cat-file -t "refs/tags/$TAG_NAME" 2>/dev/null || true)" = "tag" ]; then
             RELEASE_NOTES="$(git tag -l --format='%(contents)' "$TAG_NAME")"
           fi
           ARGS=("$TAG_NAME" "$APK_NAME" "--title" "ABCD v${VERSION_NAME}")
@@ -134,6 +136,9 @@ jobs:
           fi
           if [ -n "$RELEASE_NOTES" ]; then
             ARGS+=("--notes" "$RELEASE_NOTES")
+            if [[ "$RELEASE_NOTES" != *"Full Changelog"* ]]; then
+              ARGS+=("--generate-notes")
+            fi
           else
             ARGS+=("--generate-notes")
           fi

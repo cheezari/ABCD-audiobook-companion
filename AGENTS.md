@@ -43,6 +43,7 @@ Note: Voice's maintainer skills (`voice`, `voice-ship`, `voice-pr`, `voice-feedb
 - If you know the next step and have permission, take it.
 - Verify changes under realistic conditions whenever possible.
 - Before every `git push` to GitHub, finishing a milestone, or ending a session, run the `handoff` skill to sync `AGENTS.md`, `README.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `.agents/skills/architecture/SKILL.md`, and the GitHub repository description.
+- When releasing a new version, create an annotated tag (`git tag -a vX.Y.Z`) with a `### What's New` bullet-point overview of listener-facing changes. `.github/workflows/release.yml` appends the full changelog automatically.
 
 ## Writing style
 
