@@ -19,6 +19,11 @@ on:
         description: 'Optional release notes'
         required: false
         type: string
+      skip_tests:
+        description: 'Skip unit tests for faster manual beta builds'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -89,18 +94,22 @@ jobs:
           fi
           echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
-
-      - name: Build signed release APK
+      - name: Run tests and build signed release APK
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          SKIP_TESTS: ${{ inputs.skip_tests }}
           ABCD_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           ABCD_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SKIP_TESTS" = "true" ]; then
+            ./gradlew :app:assembleRelease
+          else
+            ./gradlew :app:testDebugUnitTest :app:assembleRelease
+          fi
 
       - name: Stage APK artifact
         env:

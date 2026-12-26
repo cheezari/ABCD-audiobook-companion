@@ -76,8 +76,17 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            // platform: AGP 9.5.3 partial R8 packageScope causes IllegalAccessError in kotlin.sequences at launch
-            isMinifyEnabled = false
+            // perf: ship arm64-v8a only for release phones; debug keeps x86_64 for emulators
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
+            // perf: full R8 strips unused material-icons-extended without AGP 9.5.3 packageScope bugs
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
     compileOptions {
