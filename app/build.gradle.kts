@@ -76,10 +76,8 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            // platform: AGP 9.5.3 partial R8 packageScope causes IllegalAccessError in kotlin.sequences at launch
+            isMinifyEnabled = false
         }
     }
     compileOptions {

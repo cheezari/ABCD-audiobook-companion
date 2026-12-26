@@ -116,6 +116,9 @@ jobs:
           IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
+          if [ -z "$RELEASE_NOTES" ] && [ "$(git cat-file -t "$TAG_NAME" 2>/dev/null || true)" = "tag" ]; then
+            RELEASE_NOTES="$(git tag -l --format='%(contents)' "$TAG_NAME")"
+          fi
           ARGS=("$TAG_NAME" "$APK_NAME" "--title" "ABCD v${VERSION_NAME}")
           if [ "$IS_PRERELEASE" = "true" ]; then
             ARGS+=("--prerelease")
