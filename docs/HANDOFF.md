@@ -2,7 +2,7 @@
 
 ## Current backlog item
 
-None — ready to pick the next item from [docs/BACKLOG.md](BACKLOG.md).
+None — added `L2` to [docs/BACKLOG.md](BACKLOG.md) and wrapped up session.
 
 ## Branch
 
@@ -10,10 +10,9 @@ None — ready to pick the next item from [docs/BACKLOG.md](BACKLOG.md).
 
 ## Last checks
 
-- Last Gradle run (on `c659091`, prior session): `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (44s).
-- Not re-run in this session because no app code changed.
-- `python3 scripts/check_comment_reasons.py --staged` and git tracking checks passed before commit.
+- GitHub Actions `CI Checks` run `52186675665` on `main` (`17b286f`): passed (`test-and-lint`, 2m 17s).
+- `python3 scripts/check_comment_reasons.py --staged` passed before commit.
 
 ## Exact next step
 
-Start one backlog item on a new branch (`B1` or `V1` in [docs/BACKLOG.md](BACKLOG.md)).
+Start one item from [docs/BACKLOG.md](BACKLOG.md) on a new branch (`B1` or `V1`).

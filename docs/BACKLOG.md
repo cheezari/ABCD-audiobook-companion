@@ -76,6 +76,12 @@ _Empty — pick one item from Next before starting a new branch._
 - **Scope:** Moved from `docs/HANDOFF.md` and `AGENTS.md` pending verification items.
 - **Done when:** Compose previews or Pixel 8 Pro checks pass in light/dark mode, bright/dark cover accents, and `1.5×`/`2×` font scale, and SAF probing passes on local and non-seekable providers.
 
+### L2 — Upgrade GitHub Actions steps to Node 24 / `@v5`
+
+- **Why it matters to a listener:** Keeps automated tests and signed APK releases working when GitHub retires Node.js 20 actions.
+- **Scope:** Update `actions/checkout`, `actions/setup-java` (to `@v5`), and `gradle/actions/setup-gradle` in `.github/workflows/ci.yml` and `.github/workflows/release.yml` to clear the Node.js 20 and `setup-java@v4` deprecation notices.
+- **Done when:** `CI Checks` passes on GitHub with no Node.js 20 or `setup-java@v4` deprecation warnings.
+
 ## Ideas
 
 _No unscheduled ideas yet. Say "add to backlog" to record an idea here without building it._
