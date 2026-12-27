@@ -1,31 +1,20 @@
 # Session Handoff
 
-Use this file to pass active context between sessions and AI agents. Keep it short, factual, and current. For branch review findings across sessions, use `$(git rev-parse --git-dir)/council.md` (uncommitted, managed by the `council` skill).
+## Current backlog item
 
-## Current branch and workspace state
+None — setting up project memory, docs, rules, and PR/push CI. Not merged yet.
 
-- **Branch:** `main` (pushed at `c659091`, release tag `v1.1.3` pushed to trigger GitHub Actions `Build & Release APK`).
-- **Local unstaged IDE files (keep out of commits):** `.idea/deploymentTargetSelector.xml` (Run target dropdown) and `gradle.properties` (`org.gradle.tooling.parallel=true`).
-- **Docs sync:** Updated `README.md`, `AGENTS.md`, `docs/PROJECT_SPEC.md`, `docs/HANDOFF.md`, `.agents/skills/handoff/SKILL.md`, `.agents/skills/architecture/SKILL.md`, and the GitHub repository description.
-- **Release notes:** Updated GitHub Releases `v1.1.0`–`v1.1.3` with `### What's New` bullet lists plus full changelog links, and updated `.github/workflows/release.yml` to append the generated changelog to annotated tag notes automatically.
+## Branch
 
-## Last verified state
+- `docs/project-memory` (from `main` at `8bf770b`; latest release tag: `v1.1.3`).
+- Local unstaged file kept out of commits: `gradle.properties` (`org.gradle.tooling.parallel=true`).
 
-- **Unit tests, lint, and debug build:** `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (44s, using Android Studio JBR `JAVA_HOME`).
-- **Comment markers:** `python3 scripts/check_comment_reasons.py --staged` passed on `c659091`.
-- **Unit test suites:** `AppSettingsTest`, `AppUpdaterTest`, `ChapterEngineTest`, `LibraryBackupTest`, `LibraryPartitionTest`, and `SpoilerSafeSummaryViewerTest`.
-- **Local tools:** `python3`, `git`, `./gradlew` (with Android Studio JBR `JAVA_HOME`), and `gh` CLI.
+## Last checks
 
-## What changed for listeners
+- Last Gradle run (on `c659091`, prior session): `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (44s).
+- Not re-run in this session because no app code changed.
+- `python3 scripts/check_comment_reasons.py --staged` and YAML/git tracking checks run before commit.
 
-- **Better OpenRouter summaries:** Added `Bullets`, `Companion`, and `Custom` prompt styles in Settings and lowered `temperature` to `0.3`.
-- **Full-screen Edit Summary dialog:** Pinned **Save**, **Copy Prompt** (pre-filled with book title and author), **Paste**, and **Clear** (with Undo), plus a live chapter count subtitle.
-- **Cleaner pasted summaries:** Strips stray `**` markers, intro chatter before the first heading, and triple-backtick code fences.
-- **Leaner codebase:** Extracted `OpenRouterClient.kt`, cached cover accent colors in `Theme.kt`, and removed untracked `ui/theme/*` templates.
-- **Pre-push doc sync:** The `handoff` skill now requires reviewing docs and the GitHub description before every push to GitHub.
+## Exact next step
 
-## Next steps
-
-1. Confirm the `v1.1.3` GitHub Actions release artifact publishes cleanly and test the in-app updater on Pixel 8 Pro.
-2. Verify the new full-screen Edit Summary dialog (**Copy Prompt**, **Paste**, **Undo**, live chapter count) and Voice Audiobook Player export on Pixel 8 Pro.
-3. Run visual checks in light/dark mode, bright/dark covers, and `1.5×`/`2×` font scale.
+Review `docs/project-memory` with the owner, fill in the unrecorded reasons in [docs/DECISIONS.md](DECISIONS.md), merge to `main`, and start the next backlog item (`V1` or `B1` in [docs/BACKLOG.md](BACKLOG.md)).

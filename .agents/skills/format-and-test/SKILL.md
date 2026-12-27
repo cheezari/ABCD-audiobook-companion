@@ -26,7 +26,7 @@ If a command cannot run in your environment, say why and print the exact command
 
 - Cover changed behavior in pure Kotlin first (`ChapterEngine.kt`, `SpoilerSafeSummaryViewer.kt`, `AppSettings.kt`, `LibraryStore.kt` JSON serialization).
 - Every bug fix gets a regression test.
-- Existing unit test suites: `ChapterEngineTest`, `SpoilerSafeSummaryViewerTest`, `LibraryPartitionTest`, and `AppSettingsTest`.
+- Existing unit test suites: `AppSettingsTest`, `AppUpdaterTest`, `ChapterEngineTest`, `LibraryBackupTest`, `LibraryPartitionTest`, and `SpoilerSafeSummaryViewerTest`.
 - Priority areas without tests yet:
   - `executeWithRetry` (retryable vs non-retryable errors and max attempts)
   - `SavedBookRecord.toJson` / `fromJson` round-trips (requires Robolectric or pure JSON abstraction)

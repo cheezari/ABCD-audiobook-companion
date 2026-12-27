@@ -69,7 +69,7 @@ ABCD is an audiobook companion inspired by [Voice Audiobook Player](https://gith
 ### Requirements
 
 - Android Studio
-- JDK 11
+- JDK 25 (required by `gradle/gradle-daemon-jvm.properties`; app bytecode targets Java 11)
 - Android 7.0 or newer (API 24+)
 
 ### Gradle Commands
@@ -88,23 +88,12 @@ Add an OpenRouter API key in **Settings** to generate chapter summaries. ABCD st
 
 ## Project Structure
 
-All app source files live in `app/src/main/java/com/cheezari/chaptercompanion/`:
+All app source files live in `app/src/main/java/com/cheezari/chaptercompanion/`.
 
-| File | Purpose |
-| :--- | :--- |
-| `MainActivity.kt` | App entry point, navigation, SAF launchers, backup/update orchestration, and cache sweep. |
-| `LibraryScreen.kt` | Home screen with search, hero card, swipe actions, Read section, and Add Book sheet. |
-| `BookScreen.kt` | Cover-tinted book page, speed sheet, and full-screen Edit Summary dialog with Copy Prompt and Paste. |
-| `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker-editing, and lossless export tool. |
-| `SettingsScreen.kt` | Rounded settings islands for appearance, listening, summaries, backups, updates, and storage. |
-| `ChapterEngine.kt` | Metadata probing, speed math, silence detection, and lossless MP3/M4B muxing. |
-| `SpoilerSafeSummaryViewer.kt` | Summary parser (with Markdown/code-fence cleanup), duration matcher, quick-jump menu, and spoiler-gated pager. |
-| `LibraryStore.kt` | Local JSON library store, JSON backup/restore, cover cache, Open Library fetch, and cache helpers. |
-| `AppSettings.kt` | Preferences, OpenRouter and external AI prompt builders, retry helper, clipboard helpers, and diagnostics. |
-| `OpenRouterClient.kt` | OpenRouter chat-completions client (`temperature = 0.3`, system and user messages). |
-| `AppUpdater.kt` | GitHub Releases update checker, APK downloader, and package installer helper. |
-| `ExpressiveComponents.kt` | Shared Material 3 Compose primitives and `ListeningSpeedSheet`. |
-| `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, motion specs, typography, and cached cover color extraction. |
+- Source file map and boundaries: [.agents/skills/architecture/SKILL.md](.agents/skills/architecture/SKILL.md)
+- Product scope and defaults: [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md)
+- Planned fixes and ideas: [docs/BACKLOG.md](docs/BACKLOG.md)
+- Past decisions: [docs/DECISIONS.md](docs/DECISIONS.md)
 
 ## Privacy
 

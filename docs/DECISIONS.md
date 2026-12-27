@@ -1,0 +1,75 @@
+# ABCD Decisions
+
+Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
+
+## 2026-12-26 — Structured release notes from annotated tags (`8bf770b`)
+
+- **Decision:** Put a `### What's New` bullet list in annotated tag messages (`git tag -a vX.Y.Z`). Let `.github/workflows/release.yml` append the generated changelog automatically.
+- **Reason:** Keeps release notes readable for listeners while keeping the full commit changelog automatic.
+- **What we rejected:** Auto-generated changelog only (before `c182d33`) or tag notes without the full changelog link (before `8bf770b`).
+
+## 2026-12-26 — OpenRouter prompt styles and `temperature = 0.3` (`98c9789`, `c659091`)
+
+- **Decision:** Offer `Bullets`, `Companion`, and `Custom` prompt styles in Settings and set OpenRouter `temperature` to `0.3`.
+- **Reason:** Not recorded — confirm with owner. (`docs/HANDOFF.md` notes "Better OpenRouter summaries" but does not explain why `0.3` or these three styles were chosen.)
+- **What we rejected:** Single fixed prompt with default temperature.
+
+## 2026-12-26 — Full R8 and resource shrinking with FFmpegKit keep rules (`c182d33`, `032c2cb`, tags `v1.1.1`–`v1.1.2`)
+
+- **Decision:** Enable full R8 (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`) in release builds, with `-keep class com.arthenica.** { *; }` in `app/proguard-rules.pro`.
+- **Reason:** AGP 9.5.3 partial R8 `packageScope` caused an `IllegalAccessError` in `kotlin.sequences` on launch in `v1.1.0`. `v1.1.1` disabled R8 to stop the crash. `v1.1.2` turned on full R8 to strip unused `material-icons-extended` without hitting `packageScope`, while keeping FFmpegKit classes invoked via JNI.
+- **What we rejected:** AGP 9.5.3 partial R8 `packageScope` (`v1.1.0`) and leaving R8 disabled (`v1.1.1`).
+
+## 2026-12-26 — `arm64-v8a`-only release APKs (`032c2cb`, tag `v1.1.2`)
+
+- **Decision:** Filter release builds to `arm64-v8a` only. Keep `x86_64` in debug builds for emulators.
+- **Reason:** Cut release APK size by 61% (`57 MB` to `22 MB`) for modern phones.
+- **What we rejected:** Multi-ABI release APKs (`57 MB` in `v1.1.1`).
+
+## 2026-12-26 — Side-by-side `.debug` application ID (`12260dc`, tag `v1.1.1`)
+
+- **Decision:** Set `applicationIdSuffix = ".debug"` and `versionNameSuffix = "-debug"` for debug builds (named **ABCD Debug**).
+- **Reason:** Lets Android Studio debug builds install side-by-side with signed release APKs without signature conflicts.
+- **What we rejected:** Sharing one package ID across debug and release builds.
+
+## 2026-12-26 — Exclude API key from JSON library backups (`12260dc`, tag `v1.1.1`)
+
+- **Decision:** Omit `openRouterApiKey` from JSON library backup exports.
+- **Reason:** Keeps user-entered secrets out of portable backup files for safety.
+- **What we rejected:** Exporting the OpenRouter API key inside backup JSON.
+
+## 2026-12-26 — GitHub Releases and in-app updater with stable and beta channels (`12260dc`, tag `v1.1.1`)
+
+- **Decision:** Publish signed APKs to GitHub Releases and check for stable or beta updates inside Settings via `AppUpdater.kt`.
+- **Reason:** Not recorded — confirm with owner.
+- **What we rejected:** Not recorded — confirm with owner.
+
+## 2026-12-26 — Summaries-first Library with no stored audio and ephemeral Chapter Injector (`98c9789`, redesign spec)
+
+- **Decision:** Open directly to saved books and summaries. Store metadata, cover thumbnails, chapters, bookmarks, and summaries only. Stage Chapter Injector audio only in `cacheDir/ephemeral_injector/` and delete it on export, exit, start, and close.
+- **Reason:** Matches Voice Audiobook Player's calm daily flow and keeps app storage minimal. Probes audio directly over SAF, with an immediate temp-file fallback only when a provider disallows seeking.
+- **What we rejected:** Bottom tab bar navigation and storing copied audiobook audio files in the Library.
+
+## 2026-12-26 — Stable Material 3 `1.4.0` with custom helpers and scoped cover accents (`98c9789`, redesign spec)
+
+- **Decision:** Stay on stable Material 3 `1.4.0` with custom helpers in `ExpressiveComponents.kt`. Scope cover-extracted colors to the Library hero card and Book Page via `CoverTheme`.
+- **Reason:** Keeps dependencies stable with no new libraries while keeping app chrome on the user's chosen palette (or Dynamic Color on Android 12+).
+- **What we rejected:** Adding alpha Material 3 Expressive dependencies or tinting app chrome with cover colors.
+
+## 2026-12-25 — Switch from Gemini API to OpenRouter (`c800313`)
+
+- **Decision:** Replace direct Gemini API calls with OpenRouter chat completions (`openrouter/free` by default, `openrouter/auto` optional).
+- **Reason:** Partially recorded: `openrouter/free` avoids paid usage, and passing the key in the `Authorization: Bearer` header keeps it out of URLs and logs. Why OpenRouter was chosen over Gemini API overall: Not recorded — confirm with owner.
+- **What we rejected:** Direct Gemini API (`gemini-3.8-flash`) with the API key in the URL query string.
+
+## 2026-12-21 — Single Android module (`:app`) (`914b6ae`, architecture skill)
+
+- **Decision:** Keep the project as one Android module (`:app`).
+- **Reason:** Keeps complexity low until real scale justifies splitting.
+- **What we rejected:** Multi-module Gradle layout.
+
+## 2026-11-20 — Lossless chapter injection (`-c copy`) with `-map 0:a` fallback (`9102288`, `ChapterEngine.kt`)
+
+- **Decision:** Inject `;FFMETADATA1` chapters with `-c copy`, retrying with `-map 0:a` only if embedded cover art breaks muxing.
+- **Reason:** Preserves original audio quality and avoids slow re-encoding, stripping cover art only as a compatibility fallback.
+- **What we rejected:** Re-encoding audio or always stripping embedded cover art.

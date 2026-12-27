@@ -1,31 +1,39 @@
 ---
 name: handoff
-description: Updating session handover state, README, spec, architecture docs, and GitHub description. Use before every push to GitHub, before finishing a milestone, ending a session, or switching agents.
+description: Running session start, backlog updates, wrap-up commits, and affected-doc checks. Use at session start, when wrapping up, before releases, or when switching agents.
 ---
 
 # Session handoff
 
-ABCD keeps handover state and docs in sync so every agent and listener sees the current app. Run this checklist before every `git push` to GitHub, before finishing a milestone, or when ending a session.
+ABCD keeps one home for every fact so docs stay short and accurate.
 
-## Files to review
+## Session rules
 
-1. `docs/HANDOFF.md` — live branch state, latest tag, local unstaged files, last verified checks, and next steps.
-2. `AGENTS.md` — Project status bullets (feature files, shipped features, unit tests, pending focus).
-3. `docs/PROJECT_SPEC.md` — update when product scope, architecture, or defaults change.
-4. `README.md` — user-facing features, build/release notes, and project structure table.
-5. `.agents/skills/architecture/SKILL.md` — update when source files are added, moved, or removed.
-6. GitHub repository description — check with `gh repo view cheezari/ABCD-audiobook-companion --json description`. Update with `gh repo edit` when user-facing capabilities change.
-7. Release notes — when tagging a release (`v*`), put a `### What's New` bullet-point overview in the annotated tag message. `.github/workflows/release.yml` appends the full changelog automatically.
-8. `$(git rev-parse --git-dir)/council.md` — active branch review ledger (never committed, managed by `council`).
+1. **Start:** Read `docs/HANDOFF.md` and `docs/BACKLOG.md`, then suggest one item.
+2. **One item per branch:** Work on one backlog item per chat and per branch. Do not commit work to `main`.
+3. **"Add to backlog":** Record the item in `docs/BACKLOG.md` and do not build it.
+4. **"Wrap up":** Run checks, update `docs/HANDOFF.md`, `docs/BACKLOG.md`, and `docs/DECISIONS.md` (when a decision was made), and commit on the branch.
+5. **Release order:** Publish a beta release and wait for the owner to confirm it on their phone before publishing a stable release.
+6. **Release notes:** Put a `### What's New` bullet list in the annotated tag message (`git tag -a vX.Y.Z -m "..."`). `.github/workflows/release.yml` appends the full changelog automatically.
 
-## Steps
+## Update only the docs a change affects
+
+| What changed | Update this file |
+|---|---|
+| Listener-facing feature, setup, or build requirement | `README.md` (and GitHub description with `gh repo edit` if needed) |
+| Product scope or default setting | `docs/PROJECT_SPEC.md` |
+| Source file added, moved, or removed | `.agents/skills/architecture/SKILL.md` |
+| Architectural or product decision made | `docs/DECISIONS.md` (newest first) |
+| Backlog item added, started, or finished | `docs/BACKLOG.md` |
+| Current branch, checks, or next step | `docs/HANDOFF.md` (keep under one page) |
+
+## Wrap-up steps
 
 1. Check `git status -s` and `git log -n 5 --oneline`.
-2. Check whether `$(git rev-parse --git-dir)/council.md` exists and list any open rows.
-3. Update `docs/HANDOFF.md` with branch name, latest tag, local unstaged files, exact verification commands and results, known gotchas, and the next concrete step. Replace stale notes instead of appending logs.
-4. Update `AGENTS.md` Project status bullets if app features, files, or tests changed.
-5. Update `docs/PROJECT_SPEC.md` and `.agents/skills/architecture/SKILL.md` if scope, architecture, files, or defaults changed.
-6. Update `README.md` if user-facing features, settings, build/release notes, or source files changed.
-7. Check the GitHub repository description with `gh repo view` and update it with `gh repo edit` if needed.
-8. When releasing a new version, create an annotated tag (`git tag -a vX.Y.Z -m "..."`) with a `### What's New` bullet list of listener-facing changes. After GitHub Actions publishes the release, verify the notes include the bullets and full changelog with `gh release view`.
-9. Keep all docs in Simplified Technical English (short sentences, active voice).
+2. Check whether `$(git rev-parse --git-dir)/council.md` exists and note any open rows. Never commit `council.md`.
+3. Run the checks that fit the change (`python3 scripts/check_comment_reasons.py --staged`, and Gradle tests/lint when app code changed).
+4. Update `docs/HANDOFF.md` (under one page) with the current backlog item, branch, last checks, and exact next step.
+5. Update `docs/BACKLOG.md` and `docs/DECISIONS.md` if affected.
+6. Update only the other docs from the table above that the change affects.
+7. Commit on the feature branch with one imperative line under 60 characters.
+8. Keep all docs in Simplified Technical English (short sentences, active voice).

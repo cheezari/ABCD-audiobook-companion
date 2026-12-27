@@ -27,7 +27,7 @@ When available, use a faster/lighter model for **Rules** and **Simplicity** (mat
 | Bugs | Most diffs | Find what breaks: crashes, lost books or progress, wrong chapter timestamps, FFmpeg failures or re-encoding instead of `-c copy`, leaked SAF temp files, spoiler leaks past `lastListenedChapter`, races, broken tests. |
 | Brief | Most diffs | Check that each requirement of the brief is met and tested. Flag anything built that the brief leaves out or did not ask for. |
 | Simplicity | Last, when logic is added | Apply the complexity rule in `AGENTS.md`: find stored data, migrations, settings, dependencies, single-use abstractions, or dead code for impossible cases that can be removed. Name the smaller version. |
-| Rules | When code, comments, or strings change | Check logging/privacy (no API keys, titles, URIs, paths, or summaries), `AGENTS.md` comment markers, `docs/PROJECT_SPEC.md` and `AGENTS.md` sync, and applicable skills (`architecture`, `coding`, `format-and-test`). For Kotlin, check default arguments and callers per [coding](../coding/SKILL.md). |
+| Rules | When code, comments, or strings change | Check logging/privacy (no API keys, titles, URIs, paths, or summaries), `AGENTS.md` comment markers, affected docs sync (see [handoff](../handoff/SKILL.md)), and applicable skills (`architecture`, `coding`, `format-and-test`). For Kotlin, check default arguments and callers per [coding](../coding/SKILL.md). |
 | Listener | Only with a [reason](#the-listener-seat) | Check only what its listed reasons name. |
 
 Every finding must include:

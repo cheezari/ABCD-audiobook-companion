@@ -2,3 +2,4 @@
 
 @AGENTS.md
 @docs/HANDOFF.md
+@docs/BACKLOG.md
