@@ -6,8 +6,7 @@ None — ready to pick the next item from [docs/BACKLOG.md](BACKLOG.md).
 
 ## Branch
 
-- `main` (merged `docs/project-memory`; latest release tag: `v1.1.3`; local `main` is ahead of `origin/main` until pushed).
-- Local unstaged file kept out of commits: `gradle.properties` (`org.gradle.tooling.parallel=true`).
+- `main` (latest release tag: `v1.1.3`).
 
 ## Last checks
 
@@ -17,4 +16,4 @@ None — ready to pick the next item from [docs/BACKLOG.md](BACKLOG.md).
 
 ## Exact next step
 
-Push `main` to GitHub to run the new CI workflow, then start one backlog item on a new branch (`B1` or `V1` in [docs/BACKLOG.md](BACKLOG.md)).
+Start one backlog item on a new branch (`B1` or `V1` in [docs/BACKLOG.md](BACKLOG.md)).
