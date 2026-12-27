@@ -4,7 +4,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 ## Now (max 1 item)
 
-_Empty — merge `docs/project-memory` first, then pick one item from Next._
+_Empty — pick one item from Next before starting a new branch._
 
 ## Next
 

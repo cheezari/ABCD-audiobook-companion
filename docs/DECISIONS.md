@@ -11,7 +11,7 @@ Newest decisions appear first. If a reason is not recorded in git history, tags,
 ## 2026-12-26 — OpenRouter prompt styles and `temperature = 0.3` (`98c9789`, `c659091`)
 
 - **Decision:** Offer `Bullets`, `Companion`, and `Custom` prompt styles in Settings and set OpenRouter `temperature` to `0.3`.
-- **Reason:** Not recorded — confirm with owner. (`docs/HANDOFF.md` notes "Better OpenRouter summaries" but does not explain why `0.3` or these three styles were chosen.)
+- **Reason:** Lower temperature cuts down made-up plot details. `Bullets` and `Companion` gave the most reliable outputs on free OpenRouter models, and `Custom` lets listeners pick their own summary style.
 - **What we rejected:** Single fixed prompt with default temperature.
 
 ## 2026-12-26 — Full R8 and resource shrinking with FFmpegKit keep rules (`c182d33`, `032c2cb`, tags `v1.1.1`–`v1.1.2`)
@@ -41,8 +41,8 @@ Newest decisions appear first. If a reason is not recorded in git history, tags,
 ## 2026-12-26 — GitHub Releases and in-app updater with stable and beta channels (`12260dc`, tag `v1.1.1`)
 
 - **Decision:** Publish signed APKs to GitHub Releases and check for stable or beta updates inside Settings via `AppUpdater.kt`.
-- **Reason:** Not recorded — confirm with owner.
-- **What we rejected:** Not recorded — confirm with owner.
+- **Reason:** Makes it easy to test new features with a friend on phones before shipping a polished stable release.
+- **What we rejected:** No formal alternatives evaluated (chosen directly for quick beta sharing).
 
 ## 2026-12-26 — Summaries-first Library with no stored audio and ephemeral Chapter Injector (`98c9789`, redesign spec)
 
@@ -59,7 +59,7 @@ Newest decisions appear first. If a reason is not recorded in git history, tags,
 ## 2026-12-25 — Switch from Gemini API to OpenRouter (`c800313`)
 
 - **Decision:** Replace direct Gemini API calls with OpenRouter chat completions (`openrouter/free` by default, `openrouter/auto` optional).
-- **Reason:** Partially recorded: `openrouter/free` avoids paid usage, and passing the key in the `Authorization: Bearer` header keeps it out of URLs and logs. Why OpenRouter was chosen over Gemini API overall: Not recorded — confirm with owner.
+- **Reason:** The free Gemini API hit constant HTTP 503 errors, making a reliable free setup impossible. OpenRouter provides a working free option (`openrouter/free`), an optional paid path (`openrouter/auto`) for better results, and keeps the API key in the `Authorization: Bearer` header instead of the URL.
 - **What we rejected:** Direct Gemini API (`gemini-3.8-flash`) with the API key in the URL query string.
 
 ## 2026-12-21 — Single Android module (`:app`) (`914b6ae`, architecture skill)
