@@ -82,6 +82,36 @@ _Empty — pick one item from Next before starting a new branch._
 - **Scope:** Update `actions/checkout`, `actions/setup-java` (to `@v5`), and `gradle/actions/setup-gradle` in `.github/workflows/ci.yml` and `.github/workflows/release.yml` to clear the Node.js 20 and `setup-java@v4` deprecation notices.
 - **Done when:** `CI Checks` passes on GitHub with no Node.js 20 or `setup-java@v4` deprecation warnings.
 
+### P0 — Room storage and ViewModel migration
+
+- **Why it matters to a listener:** Keeps playback state safe across crashes, rotations, and frequent saves.
+- **Scope:** Phase 0 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Start after `B1`–`B7` and `L1`. Migrate `abcd_library_books.json` into Room (`Book`, `BookFile`, `BookChapter`, `ListeningEvent`, `HardcoverLink`, `PendingSync`, `ExportRecord`).
+- **Done when:** First launch migrates JSON to Room safely, existing data stays intact, and unit tests pass.
+
+### P1 — Core Media3 player and synced summaries
+
+- **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
+- **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, and relink flow.
+- **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
+
+### P2 — Hardcover percentage sync
+
+- **Why it matters to a listener:** Updates Hardcover automatically without overwriting newer KOReader progress.
+- **Scope:** Phase 2 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add PAT auth in Settings, book/edition linking, percentage-to-unit GraphQL sync, remote-first conflict prompt, and offline retry queue.
+- **Done when:** Progress syncs to Hardcover, offline updates retry safely, and remote-ahead conflicts prompt before pushing.
+
+### P3 — SAF folder scanning and multi-file MP3 books
+
+- **Why it matters to a listener:** Finds audiobooks automatically and plays multi-file MP3 folders as one book.
+- **Scope:** Phase 3 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `ACTION_OPEN_DOCUMENT_TREE` scanner, natural-sorted `BookFile` timelines, and safe fallback to Summary-only when files disappear.
+- **Done when:** Folder scan finds single-file and multi-file books, seeking crosses files cleanly, and missing files keep summaries.
+
+### P4 — Android Auto
+
+- **Why it matters to a listener:** Plays ABCD books in the car with spoiler-safe progress.
+- **Scope:** Phase 4 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `automotive_app_desc.xml`, book-only browse tree, `FileProvider` covers, and current-chapter progress bar.
+- **Done when:** DHU and Pixel 8 Pro developer-mode car checks pass with no locked-chapter spoilers.
+
 ## Ideas
 
 _No unscheduled ideas yet. Say "add to backlog" to record an idea here without building it._

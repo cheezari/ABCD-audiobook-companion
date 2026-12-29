@@ -2,6 +2,12 @@
 
 Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
 
+## 2026-12-29 — Build Media3 playback, Hardcover sync, and Android Auto into ABCD
+
+- **Decision:** Add Media3 (`MediaLibraryService`), Room storage, percentage-based Hardcover sync, SAF folder scanning, multi-file MP3 books, and Android Auto into ABCD in phases (`P0`–`P4`).
+- **Reason:** Avoids GPLv3 copyleft and avoids porting ABCD's Compose UI, FFmpegKit injector, and summaries into Voice's multi-module Metro codebase. Audiobookshelf streaming and Syncthing sync are non-goals.
+- **What we rejected:** Forking `PaulWoitaschek/Voice` (high port cost and GPLv3) and bridging Voice via `MediaController` or a notification listener (fragile and missing clean chapter indices).
+
 ## 2026-12-26 — Structured release notes from annotated tags (`8bf770b`)
 
 - **Decision:** Put a `### What's New` bullet list in annotated tag messages (`git tag -a vX.Y.Z`). Let `.github/workflows/release.yml` append the generated changelog automatically.
