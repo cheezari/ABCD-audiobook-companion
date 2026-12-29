@@ -133,6 +133,15 @@ Summary-only books always use manual controls.
 ### 4. Chapter Injector Integration
 
 Open the Chapter Injector from the Library top bar or from a chapter-less Playable book.
+Once Media3 playback is ready (Phase 1), review silence markers with audio instead of a raw timestamp list:
+
+- Show detected silence timestamps as interactive flags on the audio progress bar.
+- Show a review counter (for example, `Flag 4 of 27`) with an optional list view for overview.
+- Let the listener jump to **Previous Flag** or **Next Flag**, or tap a flag directly, to listen for a few seconds.
+- Provide one-tap **Approve** (marks a real chapter break) and **Reject** (dismisses a false pause).
+  Both actions advance automatically to the next unreviewed flag.
+- Keep fine-tuning controls: `-1s` / `+1s` nudge, optional custom title, and **Add break here** at the current position.
+
 Write the exported file to a new SAF URI or temp copy, never overwriting the source file in place.
 After export succeeds, offer to attach the new file to the book.
 Attaching reloads chapters while keeping playback position, summaries, listening history, and the Hardcover link.
@@ -216,7 +225,7 @@ Omit API keys and tokens from all backups.
 1. **Phase 0 — Foundation and Safety:** Complete `B1` (protect migration and JSON import/export), `B2`, `B3`, `B4`, `B5`, `B6`, and `B7` from [docs/BACKLOG.md](../../BACKLOG.md).
    Fix `B2` and `B3` before migrating chapters into Room so bad chapter indices do not migrate.
    Move orchestration out of `MainActivity.kt` into ViewModels (`L1`) and migrate storage to Room.
-2. **Phase 1 — Core Media3 Player and Synced Summaries:** Build `MediaLibraryService`, single-file playback, background/lock-screen/Bluetooth controls, accurate VBR MP3 seeking, position memory, listening history, mini-player, full player screen, Playable vs Summary-only states with relink flow, and synced/unlinkable summaries.
+2. **Phase 1 — Core Media3 Player and Synced Summaries:** Build `MediaLibraryService`, single-file playback, background/lock-screen/Bluetooth controls, accurate VBR MP3 seeking, position memory, listening history, mini-player, full player screen, Playable vs Summary-only states with relink flow, synced/unlinkable summaries, and the flag-based Chapter Injector review flow.
 3. **Phase 2 — Hardcover Sync:** Add PAT setup in Settings, book and edition linking, percentage-mapped GraphQL sync, remote-first conflict prompt, and offline retry queue.
 4. **Phase 3 — SAF Folder Scanning and Multi-File MP3 Books:** Add persistent folder scanning, natural-sorted multi-file playback via `BookFile`, and safe fallback to Summary-only when files disappear.
 5. **Phase 4 — Android Auto:** Add automotive manifest metadata, book-only browse tree, `FileProvider` cover art, current-chapter progress bar, and DHU plus car testing.
@@ -226,6 +235,7 @@ Omit API keys and tokens from all backups.
 - Exact mini-player and full player screen layout inside Material 3 `1.4.0`.
 - Room DAO shapes, indices, and migration test fixtures.
 - Exact default auto-rewind duration (proposed: 3 seconds after pauses over 30 seconds).
+- Exact pre-roll offset when jumping to a Chapter Injector flag and flag color tokens.
 - Exact remote-conflict threshold (proposed: 1% difference).
 - Retry backoff timing for `PendingSync`.
 - Test structure for each phase.
