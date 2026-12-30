@@ -273,6 +273,28 @@ suspend fun <T> executeWithRetry(
     throw lastError ?: RuntimeException("Operation failed after $safeMaxRetries attempts.")
 }
 
+private val OPENROUTER_KEY_REGEX = Regex("""sk-or-[A-Za-z0-9_-]+""")
+private val CONTENT_URI_REGEX = Regex("""content://[^\s'"]+""")
+private val FILE_URI_REGEX = Regex("""file://[^\s'"]+""")
+private val DEVICE_PATH_REGEX = Regex("""/(?:storage|sdcard|data|mnt|proc)/[^\s'":]+""")
+private val FFMPEG_QUOTED_PATH_REGEX = Regex("""\b(from|to)\s+'[^']*'""", RegexOption.IGNORE_CASE)
+private val METADATA_LINE_REGEX = Regex(
+    """^(\s*(?:title|artist|album|album_artist|composer|comment|author|description|synopsis)\s*[:=])[^\r\n]*$""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
+)
+
+fun redactDiagnosticText(raw: String): String {
+    if (raw.isEmpty()) return raw
+    // order: redact quoted FFmpeg paths before bare paths so spaces inside filenames do not leak.
+    return raw
+        .replace(FFMPEG_QUOTED_PATH_REGEX) { "${it.groupValues[1]} '[REDACTED_PATH]'" }
+        .replace(OPENROUTER_KEY_REGEX, "[REDACTED_KEY]")
+        .replace(CONTENT_URI_REGEX, "[REDACTED_URI]")
+        .replace(FILE_URI_REGEX, "[REDACTED_PATH]")
+        .replace(DEVICE_PATH_REGEX, "[REDACTED_PATH]")
+        .replace(METADATA_LINE_REGEX) { "${it.groupValues[1]} [REDACTED]" }
+}
+
 fun formatDiagnosticReport(
     status: String,
     sourceExtension: String,
@@ -281,18 +303,22 @@ fun formatDiagnosticReport(
     lastError: String
 ): String {
     val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+    val safeStatus = redactDiagnosticText(status)
+    val safeError = redactDiagnosticText(lastError.trim())
+    // guard: redact before tail truncation so a boundary cut never leaves a partial key or path suffix.
+    val safeLogTail = redactDiagnosticText(ffmpegLog.trim()).takeLast(2500)
     return buildString {
         appendLine("ABCD - Audiobook Chapter Decoder Diagnostic Report")
         appendLine("Generated: $timestamp")
         appendLine("Format: ${sourceExtension.lowercase(Locale.US).ifBlank { "none" }} | Chapters: $chapterCount")
-        appendLine("Status: $status")
-        if (lastError.isNotBlank()) {
+        appendLine("Status: $safeStatus")
+        if (safeError.isNotBlank()) {
             appendLine("--- Last Error ---")
-            appendLine(lastError.trim())
+            appendLine(safeError)
         }
-        if (ffmpegLog.isNotBlank()) {
+        if (safeLogTail.isNotBlank()) {
             appendLine("--- FFmpeg Log (Tail) ---")
-            appendLine(ffmpegLog.trim().takeLast(2500))
+            appendLine(safeLogTail)
         }
     }
 }
