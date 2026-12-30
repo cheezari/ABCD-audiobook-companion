@@ -2,12 +2,15 @@ package com.cheezari.chaptercompanion
 
 import android.content.Context
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 const val KEY_ROOM_MIGRATED_FROM_JSON = "room_migrated_from_json"
 private const val SQLITE_DELETE_CHUNK_SIZE = 500
+private const val CORRUPT_BACKUP_PREFIX = "abcd_library_books.corrupt."
+private const val CORRUPT_BACKUP_SUFFIX = ".json"
 
 sealed interface MigrationOutcome {
     data class Migrated(val bookCount: Int) : MigrationOutcome
@@ -53,7 +56,7 @@ class LibraryRepository(
 
         when (val parsed = parseLegacyLibraryJson(rawText)) {
             is LegacyLibraryParseResult.Corrupt -> {
-                val backupCreated = backupCorruptLegacyFile(legacyFile)
+                val backupCreated = backupCorruptLegacyFile(legacyFile, System.currentTimeMillis())
                 val message = if (backupCreated) {
                     "${parsed.reason} Saved backup copy."
                 } else {
@@ -69,8 +72,14 @@ class LibraryRepository(
                         upsertBookRecords(dedupedBooks)
                     }
                     // order: persist flag only after the Room transaction commits
-                    prefs.edit().putBoolean(KEY_ROOM_MIGRATED_FROM_JSON, true).commit()
-                    MigrationOutcome.Migrated(dedupedBooks.size)
+                    val saved = prefs.edit().putBoolean(KEY_ROOM_MIGRATED_FROM_JSON, true).commit()
+                    if (!saved) {
+                        MigrationOutcome.Failed("Could not save library migration status.")
+                    } else {
+                        MigrationOutcome.Migrated(dedupedBooks.size)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     MigrationOutcome.Failed(
                         "Could not migrate legacy library (${e.javaClass.simpleName})."
@@ -129,22 +138,57 @@ class LibraryRepository(
         }
         return byId.values.toList()
     }
+}
 
-    private fun backupCorruptLegacyFile(source: File): Boolean {
-        val parent = source.parentFile ?: return false
-        val timestamp = System.currentTimeMillis()
-        var target = File(parent, "abcd_library_books.corrupt.$timestamp.json")
-        var attempt = 1
-        // guard: avoid overwriting an earlier corrupt copy created in the same millisecond
-        while (target.exists()) {
-            target = File(parent, "abcd_library_books.corrupt.${timestamp}_$attempt.json")
-            attempt += 1
+private fun filesHaveIdenticalBytes(first: File, second: File): Boolean {
+    if (first.length() != second.length()) return false
+    return try {
+        first.inputStream().buffered().use { a ->
+            second.inputStream().buffered().use { b ->
+                var byteA = a.read()
+                var byteB = b.read()
+                while (byteA != -1 && byteB != -1 && byteA == byteB) {
+                    byteA = a.read()
+                    byteB = b.read()
+                }
+                byteA == byteB
+            }
         }
-        return try {
-            source.copyTo(target, overwrite = false)
-            true
-        } catch (_: Exception) {
-            false
-        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+internal fun hasMatchingCorruptBackup(source: File, dir: File): Boolean {
+    val sourceLength = source.length()
+    val candidates = dir.listFiles { file ->
+        file.isFile &&
+            file.name.startsWith(CORRUPT_BACKUP_PREFIX) &&
+            file.name.endsWith(CORRUPT_BACKUP_SUFFIX) &&
+            file.length() == sourceLength
+    } ?: return false
+    return candidates.any { candidate -> filesHaveIdenticalBytes(source, candidate) }
+}
+
+internal fun backupCorruptLegacyFile(source: File, nowMillis: Long): Boolean {
+    val parent = source.parentFile ?: return false
+    // guard: skip identical corrupt copies to prevent unbounded disk growth across launches
+    if (hasMatchingCorruptBackup(source, parent)) return true
+    var target = File(parent, "$CORRUPT_BACKUP_PREFIX$nowMillis$CORRUPT_BACKUP_SUFFIX")
+    var attempt = 1
+    // guard: avoid overwriting an earlier corrupt copy created in the same millisecond
+    while (target.exists()) {
+        target = File(parent, "${CORRUPT_BACKUP_PREFIX}${nowMillis}_$attempt$CORRUPT_BACKUP_SUFFIX")
+        attempt += 1
+    }
+    return try {
+        source.copyTo(target, overwrite = false)
+        true
+    } catch (_: FileAlreadyExistsException) {
+        false
+    } catch (_: Exception) {
+        // guard: remove partial copy created by this failed attempt
+        target.delete()
+        false
     }
 }

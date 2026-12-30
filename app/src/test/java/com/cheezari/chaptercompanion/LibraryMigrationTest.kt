@@ -7,6 +7,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class LibraryMigrationTest {
 
@@ -213,5 +215,42 @@ class LibraryMigrationTest {
         val normalized = SavedBookRecord.fromJson(badState)
         assertEquals("SUMMARY_ONLY", normalized.audioState)
         assertEquals(0L, normalized.currentPositionMs)
+    }
+
+    @Test
+    fun backupCorruptLegacyFileDeduplicatesIdenticalBytesAndKeepsDifferentContent() {
+        val tempDir = Files.createTempDirectory("abcd-corrupt-backup-test").toFile()
+        try {
+            val source = File(tempDir, LEGACY_LIBRARY_FILE_NAME)
+            source.writeText("{bad1")
+
+            assertFalse(hasMatchingCorruptBackup(source, tempDir))
+            assertTrue(backupCorruptLegacyFile(source, nowMillis = 1000L))
+            assertTrue(hasMatchingCorruptBackup(source, tempDir))
+
+            assertTrue(backupCorruptLegacyFile(source, nowMillis = 2000L))
+            val afterRepeat = tempDir.listFiles { f -> f.name.startsWith("abcd_library_books.corrupt.") }
+                ?.map { it.name }
+                .orEmpty()
+            assertEquals(listOf("abcd_library_books.corrupt.1000.json"), afterRepeat)
+
+            source.writeText("{bad2")
+            assertFalse(hasMatchingCorruptBackup(source, tempDir))
+            assertTrue(backupCorruptLegacyFile(source, nowMillis = 3000L))
+            val afterChange = tempDir.listFiles { f -> f.name.startsWith("abcd_library_books.corrupt.") }
+                ?.map { it.name }
+                ?.sorted()
+                .orEmpty()
+            assertEquals(
+                listOf(
+                    "abcd_library_books.corrupt.1000.json",
+                    "abcd_library_books.corrupt.3000.json"
+                ),
+                afterChange
+            )
+            assertEquals("{bad2", source.readText())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }
