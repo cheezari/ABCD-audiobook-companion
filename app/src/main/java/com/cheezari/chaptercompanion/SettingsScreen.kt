@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
@@ -43,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -70,11 +74,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private val SETTINGS_NOISE_PRESETS = listOf(-30, -25, -20, -15)
 private val SETTINGS_SILENCE_PRESETS = listOf(1, 2, 3, 5)
+private val SETTINGS_JUMP_PRESETS = listOf(15, 30)
+private val SETTINGS_AUTO_REWIND_PRESETS = listOf(0, 3, 5, 10)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -260,6 +269,69 @@ fun SettingsScreen(
                             leading = { Icon(Icons.Rounded.Speed, contentDescription = null) },
                             onClick = { showSpeedSheet = true }
                         )
+                        IslandSwitchRow(
+                            title = "Skip silence",
+                            summary = { Text("Shortens pauses during playback") },
+                            checked = settings.skipSilenceEnabled,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(skipSilenceEnabled = checked) }
+                            },
+                            leading = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) }
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+                        ) {
+                            val boostLabel = if (settings.volumeBoostDb == 0) "0 dB (Off)" else "+${settings.volumeBoostDb} dB"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Volume Boost",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = boostLabel,
+                                    style = MaterialTheme.typography.labelLarge.tabular()
+                                )
+                            }
+                            Slider(
+                                value = settings.volumeBoostDb.toFloat(),
+                                onValueChange = { raw ->
+                                    val clamped = clampVolumeBoostDb(raw.roundToInt())
+                                    onUpdateSettings { it.copy(volumeBoostDb = clamped) }
+                                },
+                                valueRange = 0f..15f,
+                                steps = 14,
+                                colors = SliderDefaults.colors(
+                                    // ux: secondaryContainer island hides the default secondaryContainer inactive track
+                                    inactiveTrackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { stateDescription = boostLabel }
+                            )
+
+                            PresetChipRow(
+                                title = "Jump Length",
+                                presets = SETTINGS_JUMP_PRESETS,
+                                selectedValue = settings.jumpSeconds,
+                                onSelect = { preset ->
+                                    onUpdateSettings { it.copy(jumpSeconds = normalizeJumpSeconds(preset)) }
+                                }
+                            )
+
+                            PresetChipRow(
+                                title = "Auto-rewind",
+                                presets = SETTINGS_AUTO_REWIND_PRESETS,
+                                selectedValue = settings.autoRewindSeconds,
+                                onSelect = { preset ->
+                                    onUpdateSettings { it.copy(autoRewindSeconds = clampAutoRewindSeconds(preset)) }
+                                }
+                            )
+                        }
                         IslandRow(
                             title = "OpenRouter API Key",
                             summary = {
@@ -858,6 +930,53 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PresetChipRow(
+    title: String,
+    presets: List<Int>,
+    selectedValue: Int,
+    onSelect: (Int) -> Unit
+) {
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+    )
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        presets.forEach { preset ->
+            val selected = selectedValue == preset
+            FilterChip(
+                selected = selected,
+                onClick = { onSelect(preset) },
+                leadingIcon = if (selected) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else null,
+                colors = chipColors,
+                label = {
+                    Text(
+                        text = "${preset}s",
+                        style = MaterialTheme.typography.labelMedium.tabular()
+                    )
+                }
+            )
         }
     }
 }

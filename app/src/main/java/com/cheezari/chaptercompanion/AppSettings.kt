@@ -160,8 +160,18 @@ data class AppPreferencesState(
     val matchCoverAccent: Boolean = true,
     val useDynamicColor: Boolean = false,
     val defaultListeningSpeed: Float = 1.0f,
+    val skipSilenceEnabled: Boolean = false,
+    val volumeBoostDb: Int = 0,
+    val jumpSeconds: Int = 15,
+    val autoRewindSeconds: Int = 3,
     val betaUpdatesEnabled: Boolean = false
 )
+
+fun clampVolumeBoostDb(raw: Int): Int = raw.coerceIn(0, 15)
+
+fun normalizeJumpSeconds(raw: Int): Int = if (raw == 30) 30 else 15
+
+fun clampAutoRewindSeconds(raw: Int): Int = raw.coerceIn(0, 10)
 
 const val APP_PREFS_NAME = "abcd_prefs"
 // mirror: backup_rules.xml and data_extraction_rules.xml exclude abcd_secrets.xml from backups.
@@ -213,6 +223,10 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         matchCoverAccent = prefs.getBoolean("match_cover_accent", true),
         useDynamicColor = prefs.getBoolean("use_dynamic_color", false),
         defaultListeningSpeed = snapListeningSpeed(prefs.getFloat("default_listening_speed", 1.0f)),
+        skipSilenceEnabled = prefs.getBoolean("skip_silence_enabled", false),
+        volumeBoostDb = clampVolumeBoostDb(prefs.getInt("volume_boost_db", 0)),
+        jumpSeconds = normalizeJumpSeconds(prefs.getInt("jump_seconds", 15)),
+        autoRewindSeconds = clampAutoRewindSeconds(prefs.getInt("auto_rewind_seconds", 3)),
         betaUpdatesEnabled = prefs.getBoolean("beta_updates_enabled", false)
     )
 }
@@ -238,6 +252,10 @@ fun saveAppPreferences(context: Context, state: AppPreferencesState) {
         .putBoolean("match_cover_accent", state.matchCoverAccent)
         .putBoolean("use_dynamic_color", state.useDynamicColor)
         .putFloat("default_listening_speed", snapListeningSpeed(state.defaultListeningSpeed))
+        .putBoolean("skip_silence_enabled", state.skipSilenceEnabled)
+        .putInt("volume_boost_db", clampVolumeBoostDb(state.volumeBoostDb))
+        .putInt("jump_seconds", normalizeJumpSeconds(state.jumpSeconds))
+        .putInt("auto_rewind_seconds", clampAutoRewindSeconds(state.autoRewindSeconds))
         .putBoolean("beta_updates_enabled", state.betaUpdatesEnabled)
         .apply()
 }

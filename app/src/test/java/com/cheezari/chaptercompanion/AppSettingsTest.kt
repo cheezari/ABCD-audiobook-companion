@@ -1,6 +1,7 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -171,5 +172,35 @@ class AppSettingsTest {
         assertEquals(Pair("old-key", true), resolveMigratedSecret(null, "old-key"))
         assertEquals(Pair("new-key", false), resolveMigratedSecret("new-key", null))
         assertEquals(Pair("", false), resolveMigratedSecret(null, null))
+    }
+
+    @Test
+    fun appPreferencesStateUsesExpectedPlayerDefaults() {
+        val defaults = AppPreferencesState()
+        assertFalse(defaults.skipSilenceEnabled)
+        assertEquals(0, defaults.volumeBoostDb)
+        assertEquals(15, defaults.jumpSeconds)
+        assertEquals(3, defaults.autoRewindSeconds)
+    }
+
+    @Test
+    fun playerSettingClampingAndNormalizationEnforceBounds() {
+        assertEquals(0, clampVolumeBoostDb(-5))
+        assertEquals(0, clampVolumeBoostDb(0))
+        assertEquals(8, clampVolumeBoostDb(8))
+        assertEquals(15, clampVolumeBoostDb(15))
+        assertEquals(15, clampVolumeBoostDb(20))
+
+        assertEquals(15, normalizeJumpSeconds(15))
+        assertEquals(30, normalizeJumpSeconds(30))
+        assertEquals(15, normalizeJumpSeconds(45))
+        assertEquals(15, normalizeJumpSeconds(0))
+        assertEquals(15, normalizeJumpSeconds(-15))
+
+        assertEquals(0, clampAutoRewindSeconds(-2))
+        assertEquals(0, clampAutoRewindSeconds(0))
+        assertEquals(3, clampAutoRewindSeconds(3))
+        assertEquals(10, clampAutoRewindSeconds(10))
+        assertEquals(10, clampAutoRewindSeconds(20))
     }
 }
