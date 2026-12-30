@@ -4,6 +4,7 @@ import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -33,10 +34,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.IOException
 import java.util.UUID
 
 internal const val CMD_LOAD_BOOK = "com.cheezari.chaptercompanion.LOAD_BOOK"
@@ -64,6 +66,9 @@ private const val PERIODIC_SAVE_INTERVAL_MS = 10_000L
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // order: serialize Room progress writes on a single-lane scope so teardown and rapid seeks never reorder
+    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val persistenceMutex = Mutex()
 
     private lateinit var libraryRepository: LibraryRepository
     private lateinit var exoPlayer: ExoPlayer
@@ -78,6 +83,7 @@ class PlaybackService : MediaLibraryService() {
     private var activeLastListenedChapter: Int = 1
     private var activeHighestUnlockedChapter: Int = 1
     private var activeSyncSummariesWithPlayback: Boolean = true
+    private var hasLoadedAudio: Boolean = false
     private var lastErrorMessage: String? = null
     private var missingAudioBookId: String? = null
     private var lastProgressSaveMs: Long = 0L
@@ -98,6 +104,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             val bookId = activeBookId ?: return
+            if (!hasLoadedAudio) return
             val nowMs = System.currentTimeMillis()
             val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             if (playWhenReady) {
@@ -153,6 +160,7 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
             val bookId = activeBookId ?: return
+            if (!hasLoadedAudio) return
             val fromMs = oldPosition.positionMs.coerceAtLeast(0L)
             val toMs = newPosition.positionMs.coerceAtLeast(0L)
             val trigger = consumeSeekTrigger() ?: resolveTriggerFromCurrentController()
@@ -169,7 +177,8 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlayerError(error: PlaybackException) {
             val bookId = activeBookId
             if (bookId != null && isMissingOrUnreadableAudioError(error)) {
-                handleMissingAudio(bookId, ListeningTriggerSource.UI)
+                val posMs = if (hasLoadedAudio) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                handleMissingAudio(bookId, posMs, ListeningTriggerSource.UI)
             } else {
                 // guard: surface only the error code name because exception text may include SAF URIs
                 lastErrorMessage = "Playback failed (${error.errorCodeName})."
@@ -184,13 +193,17 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-                .buildUpon()
-                .add(SessionCommand(CMD_LOAD_BOOK, Bundle.EMPTY))
-                .add(SessionCommand(CMD_APPLY_SETTINGS, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SEEK_WITH_TRIGGER, Bundle.EMPTY))
-                .add(SessionCommand(CMD_CLEAR_ERROR, Bundle.EMPTY))
-                .build()
+            val baseCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+            val commands = if (isTrustedInternalController(controller)) {
+                baseCommands.buildUpon()
+                    .add(SessionCommand(CMD_LOAD_BOOK, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_APPLY_SETTINGS, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_SEEK_WITH_TRIGGER, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_CLEAR_ERROR, Bundle.EMPTY))
+                    .build()
+            } else {
+                baseCommands
+            }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
                 .build()
@@ -202,6 +215,12 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
+            // guard: reject custom commands from external packages on this exported MediaLibraryService
+            if (!isTrustedInternalController(controller)) {
+                return Futures.immediateFuture(
+                    SessionResult(SessionError.ERROR_PERMISSION_DENIED)
+                )
+            }
             return when (customCommand.customAction) {
                 CMD_LOAD_BOOK -> {
                     val bookId = args.getString(EXTRA_BOOK_ID)?.takeIf { it.isNotBlank() }
@@ -409,13 +428,14 @@ class PlaybackService : MediaLibraryService() {
         val requestToken = ++loadRequestToken
         serviceScope.launch {
             val previousBookId = activeBookId
-            if (previousBookId != null && previousBookId != bookId) {
+            if (previousBookId != null && previousBookId != bookId && hasLoadedAudio) {
                 persistProgressOnly(previousBookId, exoPlayer.currentPosition.coerceAtLeast(0L))
             }
 
             val book = libraryRepository.loadAllBooks().firstOrNull { it.id == bookId }
             if (requestToken != loadRequestToken) return@launch
             if (book == null) {
+                stopAndClearPlayer()
                 activeBookId = null
                 activeChapters = emptyList()
                 lastErrorMessage = "Book not found in library."
@@ -426,15 +446,13 @@ class PlaybackService : MediaLibraryService() {
 
             val audioUri = book.audioFileUri?.takeIf { it.isNotBlank() }
             if (audioUri == null) {
-                exoPlayer.playWhenReady = false
-                exoPlayer.stop()
-                exoPlayer.clearMediaItems()
+                stopAndClearPlayer()
                 activeBookId = book.id
                 activeChapters = book.chapters
                 activeLastListenedChapter = book.lastListenedChapter.coerceAtLeast(1)
                 activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
                 activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
-                handleMissingAudio(book.id, ListeningTriggerSource.UI)
+                handleMissingAudio(book.id, startPositionMs, ListeningTriggerSource.UI)
                 return@launch
             }
 
@@ -460,6 +478,7 @@ class PlaybackService : MediaLibraryService() {
             lastErrorMessage = null
             missingAudioBookId = null
             lastProgressSaveMs = 0L
+            hasLoadedAudio = true
             publishSessionExtras()
 
             exoPlayer.setMediaItem(mediaItem, startPositionMs)
@@ -567,7 +586,7 @@ class PlaybackService : MediaLibraryService() {
         watcherJob = serviceScope.launch {
             while (isActive && exoPlayer.isPlaying) {
                 val bookId = activeBookId
-                if (bookId != null) {
+                if (bookId != null && hasLoadedAudio) {
                     val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val chapter = resolveChapterIndexForPosition(activeChapters, posMs)
                     val nowMs = System.currentTimeMillis()
@@ -592,6 +611,25 @@ class PlaybackService : MediaLibraryService() {
     private fun stopChapterWatcher() {
         watcherJob?.cancel()
         watcherJob = null
+    }
+
+    private fun stopAndClearPlayer() {
+        stopChapterWatcher()
+        // order: pause before clearing hasLoadedAudio so any PAUSE event belongs to the outgoing book
+        exoPlayer.playWhenReady = false
+        hasLoadedAudio = false
+        pausedAtMs = null
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+    }
+
+    private fun enqueueWrite(block: suspend (LibraryRepository) -> Unit) {
+        val repo = libraryRepository
+        writeScope.launch {
+            persistenceMutex.withLock {
+                block(repo)
+            }
+        }
     }
 
     private fun persistEventAndProgress(
@@ -640,17 +678,17 @@ class PlaybackService : MediaLibraryService() {
             null
         }
 
-        serviceScope.launch {
-            libraryRepository.updatePlaybackProgress(
+        enqueueWrite { repo ->
+            repo.updatePlaybackProgress(
                 bookId = bookId,
                 currentPositionMs = safeTo,
                 lastListenedChapter = nextChapter,
                 highestUnlockedChapter = nextUnlocked,
                 updatedAtMillis = nowMs
             )
-            libraryRepository.recordListeningEvent(mainEvent)
+            repo.recordListeningEvent(mainEvent)
             if (chapterChangeEvent != null) {
-                libraryRepository.recordListeningEvent(chapterChangeEvent)
+                repo.recordListeningEvent(chapterChangeEvent)
             }
         }
     }
@@ -671,8 +709,8 @@ class PlaybackService : MediaLibraryService() {
         activeHighestUnlockedChapter = nextUnlocked
         lastProgressSaveMs = nowMs
 
-        serviceScope.launch {
-            libraryRepository.updatePlaybackProgress(
+        enqueueWrite { repo ->
+            repo.updatePlaybackProgress(
                 bookId = bookId,
                 currentPositionMs = safePos,
                 lastListenedChapter = nextChapter,
@@ -684,6 +722,8 @@ class PlaybackService : MediaLibraryService() {
 
     private fun persistCurrentProgressDetached() {
         val bookId = activeBookId ?: return
+        // guard: skip teardown writes when no playable media is loaded so missing-audio books keep saved progress
+        if (!hasLoadedAudio) return
         val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
         val nowMs = System.currentTimeMillis()
         val nextChapter = resolveChapterIndexForPosition(activeChapters, posMs)
@@ -692,9 +732,7 @@ class PlaybackService : MediaLibraryService() {
             playbackChapter = nextChapter,
             syncEnabled = activeSyncSummariesWithPlayback
         )
-        val repo = libraryRepository
-        // guard: use an independent IO scope so service teardown does not cancel the final save
-        CoroutineScope(Dispatchers.IO).launch {
+        enqueueWrite { repo ->
             repo.updatePlaybackProgress(
                 bookId = bookId,
                 currentPositionMs = posMs,
@@ -705,9 +743,14 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun handleMissingAudio(bookId: String, trigger: ListeningTriggerSource) {
+    private fun handleMissingAudio(
+        bookId: String,
+        positionMs: Long,
+        trigger: ListeningTriggerSource
+    ) {
+        hasLoadedAudio = false
         val nowMs = System.currentTimeMillis()
-        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val safePos = positionMs.coerceAtLeast(0L)
         missingAudioBookId = bookId
         lastErrorMessage = "Audio file could not be opened. Link it again to continue listening."
         publishSessionExtras()
@@ -716,34 +759,42 @@ class PlaybackService : MediaLibraryService() {
             id = UUID.randomUUID().toString(),
             bookId = bookId,
             eventType = ListeningEventType.AUDIO_MISSING.name,
-            fromPositionMs = posMs,
-            toPositionMs = posMs,
+            fromPositionMs = safePos,
+            toPositionMs = safePos,
             timestampMs = nowMs,
             triggerSource = trigger.name
         )
-        serviceScope.launch {
-            libraryRepository.markBookAudioMissing(bookId, nowMs)
-            libraryRepository.recordListeningEvent(event)
+        enqueueWrite { repo ->
+            repo.markBookAudioMissing(bookId, nowMs)
+            repo.recordListeningEvent(event)
         }
     }
 
     private fun isMissingOrUnreadableAudioError(error: PlaybackException): Boolean {
-        when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-            PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
-            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
-            PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> return true
+        if (
+            error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION
+        ) {
+            return true
         }
-        var cause: Throwable? = error.cause
+        return hasMissingOrPermissionCause(error.cause)
+    }
+
+    private fun hasMissingOrPermissionCause(rootCause: Throwable?): Boolean {
+        var cause: Throwable? = rootCause
         var depth = 0
         while (cause != null && depth < 5) {
-            if (cause is FileNotFoundException || cause is SecurityException || cause is IOException) {
+            if (cause is FileNotFoundException || cause is SecurityException) {
                 return true
             }
             cause = cause.cause
             depth += 1
         }
         return false
+    }
+
+    private fun isTrustedInternalController(controller: MediaSession.ControllerInfo): Boolean {
+        return controller.packageName == packageName && controller.uid == Process.myUid()
     }
 
     private fun publishSessionExtras() {
@@ -758,7 +809,7 @@ class PlaybackService : MediaLibraryService() {
     private fun resolveTriggerFromCurrentController(): ListeningTriggerSource {
         val session = mediaLibrarySession ?: return ListeningTriggerSource.UI
         val info = session.controllerForCurrentRequest ?: return ListeningTriggerSource.UI
-        if (info.packageName == packageName) return ListeningTriggerSource.UI
+        if (isTrustedInternalController(info)) return ListeningTriggerSource.UI
         if (session.isMediaNotificationController(info)) return ListeningTriggerSource.NOTIFICATION
         if (info.packageName.contains("bluetooth", ignoreCase = true)) {
             return ListeningTriggerSource.BLUETOOTH
