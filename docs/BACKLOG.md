@@ -8,7 +8,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
 - **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, relink flow, and flag-based Chapter Injector review.
-- **Status:** `v1.2.0-beta.1` is under Pixel 8 Pro testing on `feat/phase-1-core-player`. Active `v1.2.0-beta.2` Playback polish adds the cover color fix, cover glow gradient, chapter notches, Previous/Next beside the chapter title, `1×` elapsed/total and percent readout, and haptics/animations.
+- **Status:** `v1.2.0-beta.2` is tagged on `feat/phase-1-core-player` (includes Playback polish `f9d205d`, `B9` `adacad5`, `B10` `3bc941c`, and `B11` `36a61e7`), awaiting Pixel 8 Pro testing notes before merging into `main`.
 - **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
 
 ## Next
@@ -16,20 +16,26 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 ### B9 — Unified Playback and Summaries pager with expanded Library groups
 
 - **Why it matters to a listener:** Opens playback directly, lets you swipe between playback and summaries, and organizes books clearly.
-- **Scope:** Remove Play and Summary buttons beside the current book card. Tap the current book to open Playback directly. Swipe up to snap cleanly to Chapter Summaries, and swipe down to snap back without stopping halfway. Expand Library groups into **Books** (loaded playable files), **Saved Summaries** (missing or unlinked files), and **Read** (all completed books), plus filter and sort controls.
-- **Done when:** Current book opens the snapping pager directly, all three Library groups filter and sort accurately, and unit tests cover grouping logic.
+- **Scope:** Remove Play and Summary buttons beside the current book card. Tap the current book to open Playback directly. Swipe up to snap cleanly to Chapter Summaries, and swipe down to snap back without stopping halfway. Expand Library groups into **Books** (loaded playable files), **Summaries** (missing or unlinked files), and **Read** (all completed books), plus filter and sort controls.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`adacad5`), awaiting Pixel 8 Pro testing.
 
 ### B10 — Chapter Injector metadata, AI chapter count, and preview speed
 
 - **Why it matters to a listener:** Makes tuning silence detection faster and lets you fix book title and author before export.
 - **Scope:** Read title and author metadata from the selected book and let the listener edit them. Use OpenRouter (when configured) to look up the expected chapter count. Add a preview playback speed cycle button (`1×`, `1.25×`, `1.5×`, `1.75×`, `2×`).
-- **Done when:** Metadata displays and edits cleanly, OpenRouter chapter count lookup is optional and safe, and preview speed cycles across all five steps.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`3bc941c`), awaiting Pixel 8 Pro testing.
 
 ### B11 — Custom cover art and accent color editing
 
 - **Why it matters to a listener:** Lets listeners replace missing or wrong cover art and adjust the app accent color to match.
-- **Scope:** Add finer metadata controls to change cover art and edit or override the picked cover accent color.
-- **Done when:** Listeners can pick custom cover art and override the cover accent color without breaking backup or Room storage.
+- **Scope:** Shared Edit Book Details sheet with gallery picker (`1024px` downsample), Open Library fetch, cover remove, Auto/cover swatches/14-preset accent picker, Room `MIGRATION_1_2`, and JSON backup support.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`36a61e7`), awaiting Pixel 8 Pro testing.
+
+### B12 — Open Chapter Injector from Player and edit existing chapters
+
+- **Why it matters to a listener:** Fixes missing or wrong chapters right from the active book without re-picking the file or starting over.
+- **Scope:** Move Chapter Injector access to a top-right icon on the Player screen (replacing the Library top-bar icon) and auto-stage the active book's audio file. Pre-load existing embedded or previously injected chapters into the flag timeline so listeners can adjust errors. When running silence detection, keep existing flags in a distinct color and shape from newly suggested silence flags.
+- **Done when:** Player opens Chapter Injector with the active file staged, existing chapters load and edit cleanly alongside silence-detect suggestions, and unit tests cover merging existing and detected flags.
 
 ### B8 — Decide how backup import handles newer books on the phone
 

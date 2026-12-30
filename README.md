@@ -42,9 +42,12 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 ### In Progress (In Testing — Phase 1)
 
 - Built-in local audiobook player (`MP3`, `M4B`, `M4A`, `OGG`, `OPUS`) with lock-screen and Bluetooth controls.
-- Automatic summary unlocking as you listen, with a per-book unlink toggle.
+- Unified vertical swipe between Playback and spoiler-safe Summaries, with automatic unlocking and a per-book unlink toggle.
+- Cover color glow, chapter notches on the progress bar, `Chapter X of Y` pill, percentage/`1×` timings toggle, chapter/book time toggle, and haptics/animations.
+- Grouped Library (**Books**, **Summaries**, and **Read**) with saved filter and sort controls, plus simplified cards.
+- Custom cover art picking (gallery or Open Library) and per-book accent color overrides (Auto, cover swatches, and 14 presets).
+- Chapter Injector metadata editing, optional OpenRouter chapter count estimate, `1×`–`2×` preview speed toggle, and audio-guided flag review.
 - Easy file relinking when an audiobook moves, without losing your summaries.
-- Audio-guided flag review inside the Chapter Injector.
 
 ## Implementation Timeline
 
