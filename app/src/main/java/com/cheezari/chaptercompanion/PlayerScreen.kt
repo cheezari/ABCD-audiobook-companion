@@ -467,8 +467,8 @@ fun PlayerScreen(
     onOpenSummaries: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coverSeed = remember(book.coverFilePath, matchCoverAccent) {
-        if (matchCoverAccent) loadCachedCoverSeedColor(book.coverFilePath) else null
+    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
+        resolveBookCoverSeedColor(book, matchCoverAccent)
     }
     PlayerScreenContent(
         book = book,
@@ -1441,7 +1441,10 @@ fun UnifiedPlayerSummariesScreen(
     onCopySummaryPrompt: (title: String, author: String) -> Unit,
     onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
-    onUpdateMetadata: (bookId: String, title: String, author: String) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPickBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String) -> Unit,
+    onClearBookCover: (bookId: String) -> Unit,
     onRescanAudioMetadata: (bookId: String) -> Unit,
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
@@ -1504,6 +1507,9 @@ fun UnifiedPlayerSummariesScreen(
                 onBookmarkChanged = onBookmarkChanged,
                 onSpeedChanged = { _, newSpeed -> onSpeedChanged(newSpeed) },
                 onUpdateMetadata = onUpdateMetadata,
+                onPickBookCover = onPickBookCover,
+                onFetchBookCover = onFetchBookCover,
+                onClearBookCover = onClearBookCover,
                 onRescanAudioMetadata = onRescanAudioMetadata,
                 onOpenChapterInjector = onOpenChapterInjector,
                 onToggleBookRead = onToggleBookRead,

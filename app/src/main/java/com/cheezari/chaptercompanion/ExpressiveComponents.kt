@@ -16,12 +16,15 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,24 +36,30 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -65,7 +74,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +95,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -683,6 +695,287 @@ fun ListeningSpeedSheet(
                     Text("Reset to default (${formatSpeedLabel(defaultSpeedForReset)})")
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditBookDetailsSheet(
+    book: SavedBookRecord,
+    isBusy: Boolean,
+    onPickCover: () -> Unit,
+    onFetchCover: () -> Unit,
+    onClearCover: () -> Unit,
+    onSave: (title: String, author: String, customAccentColor: Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coverSwatches = remember(book.coverFilePath, book.updatedAtMillis) {
+        loadCachedCoverPaletteSwatches(book.coverFilePath)
+    }
+    val autoColor = remember(book.coverFilePath, book.updatedAtMillis) {
+        loadCachedCoverSeedColor(book.coverFilePath)
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        EditBookDetailsContent(
+            book = book,
+            coverSwatches = coverSwatches,
+            autoColor = autoColor,
+            isBusy = isBusy,
+            onPickCover = onPickCover,
+            onFetchCover = onFetchCover,
+            onClearCover = onClearCover,
+            onSave = onSave
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditBookDetailsContent(
+    book: SavedBookRecord,
+    coverSwatches: List<Color>,
+    autoColor: Color?,
+    isBusy: Boolean,
+    onPickCover: () -> Unit,
+    onFetchCover: () -> Unit,
+    onClearCover: () -> Unit,
+    onSave: (title: String, author: String, customAccentColor: Int?) -> Unit
+) {
+    var draftTitle by remember(book.id, book.title) { mutableStateOf(book.title) }
+    var draftAuthor by remember(book.id, book.author) { mutableStateOf(book.author) }
+    var draftAccentColor by remember(book.id, book.customAccentColor) { mutableStateOf(book.customAccentColor) }
+    val activePreviewColor = draftAccentColor?.let { Color(it) }
+        ?: autoColor
+        ?: MaterialTheme.colorScheme.primary
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text(
+            text = "Edit Book Details",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() }
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            BookCoverThumbnail(coverPath = book.coverFilePath, size = 84.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                FilledTonalButton(
+                    onClick = onPickCover,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Pick Image", maxLines = 1)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onFetchCover,
+                        enabled = !isBusy && draftTitle.isNotBlank(),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text("Open Library", maxLines = 1)
+                    }
+                    if (book.coverFilePath.isNotBlank()) {
+                        TextButton(
+                            onClick = onClearCover,
+                            enabled = !isBusy,
+                            modifier = Modifier.heightIn(min = 40.dp)
+                        ) {
+                            Text("Remove", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = draftTitle,
+            onValueChange = { draftTitle = it },
+            label = { Text("Title") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = draftAuthor,
+            onValueChange = { draftAuthor = it },
+            label = { Text("Author") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Accent Color",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(activePreviewColor)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                )
+            }
+
+            FilterChip(
+                selected = draftAccentColor == null,
+                onClick = { draftAccentColor = null },
+                label = { Text("Auto (from cover)") }
+            )
+
+            if (coverSwatches.isNotEmpty()) {
+                Text(
+                    text = "From cover",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    coverSwatches.forEachIndexed { index, swatch ->
+                        val swatchArgb = (0xFF shl 24) or
+                            ((swatch.red * 255f).toInt().coerceIn(0, 255) shl 16) or
+                            ((swatch.green * 255f).toInt().coerceIn(0, 255) shl 8) or
+                            (swatch.blue * 255f).toInt().coerceIn(0, 255)
+                        AccentSwatchButton(
+                            color = swatch,
+                            selected = draftAccentColor == swatchArgb,
+                            label = "Cover color ${index + 1}",
+                            onClick = { draftAccentColor = swatchArgb }
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Presets",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BOOK_ACCENT_PRESET_SWATCHES.forEach { preset ->
+                    AccentSwatchButton(
+                        color = Color(preset.argb),
+                        selected = draftAccentColor == preset.argb,
+                        label = preset.label,
+                        onClick = { draftAccentColor = preset.argb }
+                    )
+                }
+            }
+        }
+
+        BouncyPrimaryButton(
+            text = "Save",
+            enabled = draftTitle.isNotBlank() && !isBusy,
+            onClick = { onSave(draftTitle.trim(), draftAuthor.trim(), draftAccentColor) },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun AccentSwatchButton(
+    color: Color,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    val iconTint = if (color.luminance() > 0.45f) Color(0xFF1A1916) else Color(0xFFFFFFFF)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(
+                width = if (selected) 2.5.dp else 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = CircleShape
+            )
+            .clickable(onClickLabel = label, onClick = onClick)
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected $label",
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun EditBookDetailsPreview() {
+    val sampleBook = SavedBookRecord(
+        id = "preview-edit",
+        title = "Project Hail Mary",
+        author = "Andy Weir",
+        customAccentColor = 0xFFF4C430.toInt()
+    )
+    AbcdTheme {
+        Surface {
+            EditBookDetailsContent(
+                book = sampleBook,
+                coverSwatches = listOf(
+                    Color(0xFFF4C430),
+                    Color(0xFF1E3A8A),
+                    Color(0xFFC85A32),
+                    Color(0xFF4A8B71)
+                ),
+                autoColor = Color(0xFFF4C430),
+                isBusy = false,
+                onPickCover = {},
+                onFetchCover = {},
+                onClearCover = {},
+                onSave = { _, _, _ -> }
+            )
         }
     }
 }

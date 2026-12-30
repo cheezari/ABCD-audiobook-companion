@@ -126,6 +126,7 @@ internal const val STATE_SCREEN_TYPE = "screen_type"
 internal const val STATE_SCREEN_BOOK_ID = "screen_book_id"
 internal const val STATE_PENDING_PROBE_BOOK_ID = "pending_probe_book_id"
 internal const val STATE_PENDING_LINK_BOOK_ID = "pending_link_book_id"
+internal const val STATE_PENDING_COVER_BOOK_ID = "pending_cover_book_id"
 internal const val STATE_STAGED_INPUT_PATH = "staged_input_path"
 internal const val STATE_STAGED_OUTPUT_PATH = "staged_output_path"
 internal const val STATE_INJECTOR_FILE_NAME = "injector_file_name"
@@ -819,9 +820,90 @@ class AbcdAppViewModel(
         }
     }
 
-    fun updateBookMetadata(bookId: String, title: String, author: String) {
-        updateBook(bookId) { it.copy(title = title, author = author) }
+    fun updateBookMetadata(bookId: String, title: String, author: String, customAccentColor: Int?) {
+        updateBook(bookId) {
+            it.copy(
+                title = title,
+                author = author,
+                customAccentColor = customAccentColor
+            )
+        }
         emitSnackbar("Updated book details.")
+    }
+
+    fun preparePickBookCover(bookId: String) {
+        savedStateHandle[STATE_PENDING_COVER_BOOK_ID] = bookId
+    }
+
+    fun handleBookCoverPicked(uri: Uri) {
+        val bookId: String = savedStateHandle[STATE_PENDING_COVER_BOOK_ID] ?: return
+        savedStateHandle[STATE_PENDING_COVER_BOOK_ID] = null
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val savedPath = withContext(Dispatchers.IO) {
+                    saveCoverUriToDisk(getApplication(), bookId, uri)
+                }
+                if (savedPath.isNotBlank()) {
+                    updateBook(bookId) { it.copy(coverFilePath = savedPath) }
+                    refreshCacheLabelInternal()
+                    emitSnackbar("Updated book cover.")
+                } else {
+                    emitSnackbar("Could not read that image.", isError = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emitSnackbar("Could not update book cover.", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun fetchBookCoverOnline(bookId: String) {
+        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return
+        if (book.title.isBlank()) {
+            emitSnackbar("Enter a book title first.", isError = true)
+            return
+        }
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val fetchedPath = withContext(Dispatchers.IO) {
+                    fetchBookCoverFromOpenLibrary(getApplication(), bookId, book.title, book.author)
+                }
+                if (fetchedPath.isNotBlank()) {
+                    updateBook(bookId) { it.copy(coverFilePath = fetchedPath) }
+                    refreshCacheLabelInternal()
+                    emitSnackbar("Updated cover from Open Library.")
+                } else {
+                    emitSnackbar("No cover found on Open Library.")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emitSnackbar("Could not fetch cover from Open Library.", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun clearBookCover(bookId: String) {
+        val existingPath = _uiState.value.savedBooks.firstOrNull { it.id == bookId }?.coverFilePath.orEmpty()
+        updateBook(bookId) { it.copy(coverFilePath = "") }
+        viewModelScope.launch {
+            if (existingPath.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    File(existingPath).delete()
+                }
+            }
+            refreshCacheLabelInternal()
+        }
+        emitSnackbar("Removed book cover.")
     }
 
     fun toggleBookRead(bookId: String, isRead: Boolean) {

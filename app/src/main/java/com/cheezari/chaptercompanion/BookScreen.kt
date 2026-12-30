@@ -96,7 +96,10 @@ fun BookScreen(
     onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
     onSpeedChanged: (bookId: String, newSpeed: Float) -> Unit,
-    onUpdateMetadata: (bookId: String, title: String, author: String) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPickBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String) -> Unit,
+    onClearBookCover: (bookId: String) -> Unit,
     onRescanAudioMetadata: (bookId: String) -> Unit,
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
@@ -105,8 +108,8 @@ fun BookScreen(
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coverSeed = remember(book.coverFilePath, matchCoverAccent) {
-        if (matchCoverAccent) loadCachedCoverSeedColor(book.coverFilePath) else null
+    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
+        resolveBookCoverSeedColor(book, matchCoverAccent)
     }
 
     val effectiveSpeed = resolveEffectiveSpeed(book.listeningSpeedOverride, defaultListeningSpeed)
@@ -121,8 +124,6 @@ fun BookScreen(
     var showConfirmRefreshSummary by remember(book.id) { mutableStateOf(false) }
     var showEditSummaryDialog by remember(book.id) { mutableStateOf(false) }
     var draftSummary by remember(book.id) { mutableStateOf(book.savedSummaryText) }
-    var draftTitle by remember(book.id, book.title) { mutableStateOf(book.title) }
-    var draftAuthor by remember(book.id, book.author) { mutableStateOf(book.author) }
     val openEditSummary = {
         draftSummary = book.savedSummaryText
         showEditSummaryDialog = true
@@ -541,11 +542,9 @@ fun BookScreen(
                         )
                     }
                     IslandRow(
-                        title = "Edit Title & Author",
+                        title = "Edit Book Details",
                         leading = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                         onClick = {
-                            draftTitle = book.title
-                            draftAuthor = book.author
                             showActionsSheet = false
                             showEditDetailsSheet = true
                         }
@@ -612,47 +611,18 @@ fun BookScreen(
         }
 
         if (showEditDetailsSheet) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet(
-                onDismissRequest = { showEditDetailsSheet = false },
-                sheetState = sheetState,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 28.dp)
-                ) {
-                    Text("Edit Book Details", style = MaterialTheme.typography.headlineSmall)
-                    OutlinedTextField(
-                        value = draftTitle,
-                        onValueChange = { draftTitle = it },
-                        label = { Text("Title") },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = draftAuthor,
-                        onValueChange = { draftAuthor = it },
-                        label = { Text("Author") },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    BouncyPrimaryButton(
-                        text = "Save",
-                        enabled = draftTitle.isNotBlank(),
-                        onClick = {
-                            onUpdateMetadata(book.id, draftTitle.trim(), draftAuthor.trim())
-                            showEditDetailsSheet = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+            EditBookDetailsSheet(
+                book = book,
+                isBusy = isBusy,
+                onPickCover = { onPickBookCover(book.id) },
+                onFetchCover = { onFetchBookCover(book.id) },
+                onClearCover = { onClearBookCover(book.id) },
+                onSave = { title, author, customAccentColor ->
+                    onUpdateMetadata(book.id, title, author, customAccentColor)
+                    showEditDetailsSheet = false
+                },
+                onDismiss = { showEditDetailsSheet = false }
+            )
         }
 
         if (showEditSummaryDialog) {

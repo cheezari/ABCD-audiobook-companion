@@ -16,6 +16,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToLong
 
@@ -36,7 +38,8 @@ data class BookEntity(
     val totalDurationSeconds: Double?,
     val listeningSpeedOverride: Float?,
     val isRead: Boolean,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val customAccentColor: Int? = null
 )
 
 @Entity(
@@ -200,7 +203,8 @@ fun SavedBookRecord.toBookEntity(): BookEntity {
             ?.takeIf { it.isFinite() }
             ?.let { snapListeningSpeed(it) },
         isRead = isRead,
-        updatedAtMillis = updatedAtMillis
+        updatedAtMillis = updatedAtMillis,
+        customAccentColor = customAccentColor
     )
 }
 
@@ -286,7 +290,8 @@ fun toSavedBookRecord(
         currentPositionMs = book.currentPositionMs.coerceAtLeast(0L),
         highestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1),
         syncSummariesWithPlayback = book.syncSummariesWithPlayback,
-        audioFileUri = files.minByOrNull { it.orderIndex }?.uri
+        audioFileUri = files.minByOrNull { it.orderIndex }?.uri,
+        customAccentColor = book.customAccentColor
     )
 }
 
@@ -437,7 +442,7 @@ interface LibraryDao {
         PendingSyncEntity::class,
         ExportRecordEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AbcdDatabase : RoomDatabase() {
@@ -445,6 +450,13 @@ abstract class AbcdDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "abcd_library.db"
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // compat: preserve existing v1 libraries when adding optional per-book accent override
+                db.execSQL("ALTER TABLE books ADD COLUMN customAccentColor INTEGER DEFAULT NULL")
+            }
+        }
 
         @Volatile
         private var instance: AbcdDatabase? = null
@@ -455,7 +467,10 @@ abstract class AbcdDatabase : RoomDatabase() {
                     context.applicationContext,
                     AbcdDatabase::class.java,
                     DATABASE_NAME
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

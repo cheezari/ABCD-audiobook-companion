@@ -85,4 +85,26 @@ class ThemeColorTest {
         assertTrue("Expected lifted luminance in dark mode, got ${lifted.luminance()}", lifted.luminance() >= 0.22f)
         assertTrue("Expected blue hue preserved, got ${hsl[0]}", hsl[0] in 205f..240f)
     }
+
+    @Test
+    fun selectDistinctCoverSwatchesDeduplicatesSimilarHuesAndCapsCount() {
+        val yellowA = 0xFFF4D03F.toInt()
+        val yellowB = 0xFFF2C938.toInt()
+        val navy = 0xFF1E3A8A.toInt()
+        val terracotta = 0xFFC85A32.toInt()
+        val sage = 0xFF4A8B71.toInt()
+        val swatches = listOf(
+            CoverColorSwatch(yellowA, 5000),
+            CoverColorSwatch(yellowB, 4200),
+            CoverColorSwatch(navy, 3000),
+            CoverColorSwatch(terracotta, 2000),
+            CoverColorSwatch(sage, 1500)
+        )
+
+        val picked = selectDistinctCoverSwatches(swatches, maxCount = 3)
+        assertEquals(3, picked.size)
+        assertTrue(picked.contains(yellowA))
+        assertTrue(!picked.contains(yellowB))
+        assertEquals(emptyList<Int>(), selectDistinctCoverSwatches(emptyList()))
+    }
 }

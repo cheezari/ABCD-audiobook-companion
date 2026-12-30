@@ -60,7 +60,8 @@ data class SavedBookRecord(
     val currentPositionMs: Long = 0L,
     val highestUnlockedChapter: Int = lastListenedChapter,
     val syncSummariesWithPlayback: Boolean = true,
-    val audioFileUri: String? = null
+    val audioFileUri: String? = null,
+    val customAccentColor: Int? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         // product: exclude audioFileUri because SAF URIs are device-specific and not portable across backups
@@ -78,6 +79,9 @@ data class SavedBookRecord(
         put("currentPositionMs", currentPositionMs.coerceAtLeast(0L))
         put("highestUnlockedChapter", highestUnlockedChapter.coerceAtLeast(1))
         put("syncSummariesWithPlayback", syncSummariesWithPlayback)
+        if (customAccentColor != null) {
+            put("customAccentColor", customAccentColor)
+        }
         if (totalDurationSeconds != null && totalDurationSeconds.isFinite() && totalDurationSeconds > 0.0) {
             put("totalDurationSeconds", totalDurationSeconds)
         }
@@ -182,7 +186,12 @@ data class SavedBookRecord(
                 audioState = normalizeAudioState(obj.optString("audioState", AUDIO_STATE_SUMMARY_ONLY)),
                 currentPositionMs = obj.optLong("currentPositionMs", 0L).coerceAtLeast(0L),
                 highestUnlockedChapter = parsedHighestUnlockedChapter,
-                syncSummariesWithPlayback = obj.optBoolean("syncSummariesWithPlayback", true)
+                syncSummariesWithPlayback = obj.optBoolean("syncSummariesWithPlayback", true),
+                customAccentColor = if (obj.has("customAccentColor") && !obj.isNull("customAccentColor")) {
+                    obj.optInt("customAccentColor")
+                } else {
+                    null
+                }
             )
         }
     }
@@ -229,7 +238,8 @@ fun mergeImportedBooks(
             mergedMap[incoming.id] = incoming.copy(
                 coverFilePath = coverPath,
                 audioState = reconciledAudioState,
-                audioFileUri = existingBook.audioFileUri
+                audioFileUri = existingBook.audioFileUri,
+                customAccentColor = incoming.customAccentColor ?: existingBook.customAccentColor
             )
             updatedCount += 1
         } else {
@@ -329,9 +339,37 @@ fun saveSavedBooks(context: Context, books: List<SavedBookRecord>) {
     }
 }
 
+private const val MAX_COVER_IMAGE_DIMENSION_PX = 1024
+private const val MAX_COVER_INPUT_BYTES = 20 * 1024 * 1024
+
+private fun decodeDownsampledBitmap(bytes: ByteArray, maxDimensionPx: Int = MAX_COVER_IMAGE_DIMENSION_PX): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDimensionPx * 2 || bounds.outHeight / sampleSize > maxDimensionPx * 2) {
+        sampleSize *= 2
+    }
+    val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+    val largestSide = maxOf(decoded.width, decoded.height)
+    if (largestSide <= maxDimensionPx) return decoded
+
+    val scale = maxDimensionPx.toFloat() / largestSide.toFloat()
+    val targetWidth = (decoded.width * scale).toInt().coerceAtLeast(1)
+    val targetHeight = (decoded.height * scale).toInt().coerceAtLeast(1)
+    val scaled = Bitmap.createScaledBitmap(decoded, targetWidth, targetHeight, true)
+    if (scaled !== decoded) {
+        decoded.recycle()
+    }
+    return scaled
+}
+
 fun saveCoverBytesToDisk(context: Context, bookId: String, bytes: ByteArray?): String {
     if (bytes == null || bytes.isEmpty()) return ""
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
+    // perf: downsample large gallery covers before compressing to JPEG to cap memory and backup size
+    val decoded = decodeDownsampledBitmap(bytes) ?: return ""
     // guard: sanitize imported book IDs to prevent path traversal in cover directory
     val safeId = bookId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() }
     val outFile = File(coversDir(context), "$safeId.jpg")
@@ -343,6 +381,25 @@ fun saveCoverBytesToDisk(context: Context, bookId: String, bytes: ByteArray?): S
         decoded.recycle()
     }
     return outFile.absolutePath
+}
+
+fun saveCoverUriToDisk(context: Context, bookId: String, uri: Uri): String {
+    val bytes = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_COVER_INPUT_BYTES) return ""
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
+    }.getOrNull() ?: return ""
+    return saveCoverBytesToDisk(context, bookId, bytes)
 }
 
 suspend fun exportLibraryBackupToUri(

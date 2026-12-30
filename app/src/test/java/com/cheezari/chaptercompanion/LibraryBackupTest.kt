@@ -206,4 +206,45 @@ class LibraryBackupTest {
             formatLibraryImportSummary(LibraryImportMergeResult(emptyList(), addedCount = 2, updatedCount = 1))
         )
     }
+
+    @Test
+    fun customAccentColorRoundTripsThroughJsonAndRoomMappers() {
+        val yellow = 0xFFF4C430.toInt()
+        val withColor = SavedBookRecord(
+            id = "accent-1",
+            title = "Project Hail Mary",
+            author = "Andy Weir",
+            customAccentColor = yellow
+        )
+        val restoredFromJson = SavedBookRecord.fromJson(withColor.toJson())
+        assertEquals(yellow, restoredFromJson.customAccentColor)
+
+        val entity = withColor.toBookEntity()
+        assertEquals(yellow, entity.customAccentColor)
+        assertEquals(yellow, toSavedBookRecord(entity, emptyList(), emptyList()).customAccentColor)
+
+        val withoutColor = withColor.copy(id = "accent-2", customAccentColor = null)
+        assertEquals(null, SavedBookRecord.fromJson(withoutColor.toJson()).customAccentColor)
+        assertEquals(null, withoutColor.toBookEntity().customAccentColor)
+    }
+
+    @Test
+    fun mergeImportedBooksPreservesCustomAccentColor() {
+        val yellow = 0xFFF4C430.toInt()
+        val teal = 0xFF2E8B99.toInt()
+        val existing = SavedBookRecord(
+            id = "a",
+            title = "Dune",
+            author = "Frank Herbert",
+            customAccentColor = yellow,
+            updatedAtMillis = 1000L
+        )
+        val incomingNull = existing.copy(title = "Dune Revised", customAccentColor = null, updatedAtMillis = 2000L)
+        val keepExisting = mergeImportedBooks(listOf(existing), listOf(incomingNull))
+        assertEquals(yellow, keepExisting.mergedBooks.first().customAccentColor)
+
+        val incomingTeal = existing.copy(customAccentColor = teal, updatedAtMillis = 3000L)
+        val overwriteWithIncoming = mergeImportedBooks(listOf(existing), listOf(incomingTeal))
+        assertEquals(teal, overwriteWithIncoming.mergedBooks.first().customAccentColor)
+    }
 }

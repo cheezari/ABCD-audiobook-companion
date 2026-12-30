@@ -2,6 +2,12 @@
 
 Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
 
+## 2026-12-30 — Room `v2` per-book accent override and `1024px` cover downsampling
+
+- **Decision:** Add a nullable `customAccentColor` column on `books` via `MIGRATION_1_2`, round-trip it in JSON library backups, and downsample picked cover images to `1024px` max before saving as JPEG.
+- **Reason:** Lets listeners override cover-extracted accents with extracted swatches or presets while preserving existing `v1` libraries, keeping backups portable, and preventing large gallery photos from bloating memory or backups.
+- **What we rejected:** Destructive Room migrations and storing full-resolution gallery bitmaps on disk.
+
 ## 2026-12-30 — Media3 `1.6.1` `PlaybackService` and isolated Chapter Injector preview
 
 - **Decision:** Use Jetpack Media3 `1.6.1` (`PlaybackService` extending `MediaLibraryService`) with `Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING` for library playback, gate custom and media-item commands to ABCD's own package and UID, keep Chapter Injector audio preview on a screen-scoped `ExoPlayer` (pausing library playback on play), and drive spoiler gating strictly from monotonic `highestUnlockedChapter` (never auto-advancing on load or sync toggle).

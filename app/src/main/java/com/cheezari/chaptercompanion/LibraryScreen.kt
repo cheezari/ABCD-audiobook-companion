@@ -198,7 +198,10 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onAddFromAudiobookFile: () -> Unit,
     onAddManualBook: (title: String, author: String) -> Unit,
-    onUpdateBookMetadata: (bookId: String, title: String, author: String) -> Unit,
+    onUpdateBookMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPickBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String) -> Unit,
+    onClearBookCover: (bookId: String) -> Unit,
     onRescanBookMetadata: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
     onDeleteBook: (String) -> Unit,
@@ -213,9 +216,7 @@ fun LibraryScreen(
     var manualAuthor by remember { mutableStateOf("") }
 
     var actionBook by remember { mutableStateOf<SavedBookRecord?>(null) }
-    var editingBook by remember { mutableStateOf<SavedBookRecord?>(null) }
-    var editTitle by remember { mutableStateOf("") }
-    var editAuthor by remember { mutableStateOf("") }
+    var editingBookId by remember { mutableStateOf<String?>(null) }
     var confirmDeleteBook by remember { mutableStateOf<SavedBookRecord?>(null) }
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -233,8 +234,8 @@ fun LibraryScreen(
         partition.savedSummaryBooks.isNotEmpty() ||
         partition.readBooks.isNotEmpty()
 
-    val heroCoverSeed = remember(heroBook?.coverFilePath, matchCoverAccent) {
-        if (matchCoverAccent) loadCachedCoverSeedColor(heroBook?.coverFilePath.orEmpty()) else null
+    val heroCoverSeed = remember(heroBook?.coverFilePath, heroBook?.customAccentColor, heroBook?.updatedAtMillis, matchCoverAccent) {
+        heroBook?.let { resolveBookCoverSeedColor(it, matchCoverAccent) }
     }
 
     Scaffold(
@@ -758,9 +759,7 @@ fun LibraryScreen(
                     title = "Edit Title & Author",
                     leading = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     onClick = {
-                        editTitle = target.title
-                        editAuthor = target.author
-                        editingBook = target
+                        editingBookId = target.id
                         actionBook = null
                     }
                 )
@@ -817,47 +816,23 @@ fun LibraryScreen(
         }
     }
 
-    editingBook?.let { target ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { editingBook = null },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 28.dp)
-            ) {
-                Text("Edit Book Details", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(
-                    value = editTitle,
-                    onValueChange = { editTitle = it },
-                    label = { Text("Title") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = editAuthor,
-                    onValueChange = { editAuthor = it },
-                    label = { Text("Author") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                BouncyPrimaryButton(
-                    text = "Save",
-                    enabled = editTitle.isNotBlank(),
-                    onClick = {
-                        onUpdateBookMetadata(target.id, editTitle.trim(), editAuthor.trim())
-                        editingBook = null
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+    editingBookId?.let { targetId ->
+        val target = books.firstOrNull { it.id == targetId }
+        if (target == null) {
+            editingBookId = null
+        } else {
+            EditBookDetailsSheet(
+                book = target,
+                isBusy = isBusy,
+                onPickCover = { onPickBookCover(target.id) },
+                onFetchCover = { onFetchBookCover(target.id) },
+                onClearCover = { onClearBookCover(target.id) },
+                onSave = { title, author, customAccentColor ->
+                    onUpdateBookMetadata(target.id, title, author, customAccentColor)
+                    editingBookId = null
+                },
+                onDismiss = { editingBookId = null }
+            )
         }
     }
 
@@ -1215,8 +1190,14 @@ fun BookCoverThumbnail(
     size: Dp,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(coverPath) {
-        if (coverPath.isNotBlank() && File(coverPath).exists()) {
+    // perf: include file mtime so replacing a cover in place refreshes the thumbnail immediately
+    val lastModified = if (coverPath.isNotBlank()) {
+        File(coverPath).takeIf { it.isFile }?.lastModified() ?: 0L
+    } else {
+        0L
+    }
+    val bitmap = remember(coverPath, lastModified) {
+        if (lastModified > 0L) {
             BitmapFactory.decodeFile(coverPath)?.asImageBitmap()
         } else {
             null
@@ -1337,7 +1318,10 @@ private fun LibraryScreenPreview() {
                 onOpenSettings = {},
                 onAddFromAudiobookFile = {},
                 onAddManualBook = { _, _ -> },
-                onUpdateBookMetadata = { _, _, _ -> },
+                onUpdateBookMetadata = { _, _, _, _ -> },
+                onPickBookCover = {},
+                onFetchBookCover = {},
+                onClearBookCover = {},
                 onRescanBookMetadata = {},
                 onToggleBookRead = { _, _ -> },
                 onDeleteBook = {},

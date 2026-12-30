@@ -236,6 +236,68 @@ internal fun selectBestCoverSeedArgb(swatches: List<CoverColorSwatch>): Int? {
     return valid.maxByOrNull { it.population }?.argb
 }
 
+data class BookAccentSwatch(
+    val label: String,
+    val argb: Int
+)
+
+val BOOK_ACCENT_PRESET_SWATCHES: List<BookAccentSwatch> = listOf(
+    BookAccentSwatch("Crimson", 0xFFC04848.toInt()),
+    BookAccentSwatch("Terracotta", 0xFFC86D51.toInt()),
+    BookAccentSwatch("Burnt Orange", 0xFFD9772B.toInt()),
+    BookAccentSwatch("Warm Amber", 0xFFD49A2A.toInt()),
+    BookAccentSwatch("Golden Yellow", 0xFFF4C430.toInt()),
+    BookAccentSwatch("Olive Gold", 0xFF8C9A3A.toInt()),
+    BookAccentSwatch("Forest Sage", 0xFF5A8F7B.toInt()),
+    BookAccentSwatch("Emerald", 0xFF2F8F6B.toInt()),
+    BookAccentSwatch("Ocean Teal", 0xFF2E8B99.toInt()),
+    BookAccentSwatch("Sky Blue", 0xFF3E8EDE.toInt()),
+    BookAccentSwatch("Nordic Slate", 0xFF5C7AEA.toInt()),
+    BookAccentSwatch("Deep Indigo", 0xFF4F5BA8.toInt()),
+    BookAccentSwatch("Quiet Plum", 0xFF8C6BB1.toInt()),
+    BookAccentSwatch("Berry Rose", 0xFFB85C7A.toInt())
+)
+
+internal fun selectDistinctCoverSwatches(
+    swatches: List<CoverColorSwatch>,
+    maxCount: Int = 6
+): List<Int> {
+    if (maxCount <= 0) return emptyList()
+    val valid = swatches.filter { it.population > 0 }
+    if (valid.isEmpty()) return emptyList()
+    val totalPop = valid.sumOf { it.population.toLong() }.coerceAtLeast(1L).toFloat()
+
+    val scored = valid.map { swatch ->
+        val hsl = rgbToHsl(swatch.argb)
+        val s = hsl[1]
+        val l = hsl[2]
+        val chroma = (1f - abs(2f * l - 1f)) * s
+        val area = swatch.population / totalPop
+        val isChromatic = l in 0.10f..0.92f && s >= 0.18f && chroma >= 0.12f
+        val score = if (isChromatic) {
+            1f + area * (0.45f + 0.55f * chroma)
+        } else {
+            area * (0.30f + 0.70f * s)
+        }
+        Triple(swatch.argb, hsl, score)
+    }.sortedByDescending { it.third }
+
+    val picked = mutableListOf<Pair<Int, FloatArray>>()
+    for ((argb, hsl, _) in scored) {
+        if (picked.size >= maxCount) break
+        val tooClose = picked.any { (_, existingHsl) ->
+            val rawHueDiff = abs(hsl[0] - existingHsl[0])
+            val hueDiff = minOf(rawHueDiff, 360f - rawHueDiff)
+            val lightDiff = abs(hsl[2] - existingHsl[2])
+            hueDiff < 22f && lightDiff < 0.18f
+        }
+        if (!tooClose) {
+            picked.add(argb to hsl)
+        }
+    }
+    return picked.map { it.first }
+}
+
 fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
     if (coverBytes == null || coverBytes.isEmpty()) return null
     val bitmap = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.size) ?: return null
@@ -254,6 +316,7 @@ fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
 }
 
 private val coverSeedCache = ConcurrentHashMap<String, Color>()
+private val coverPaletteCache = ConcurrentHashMap<String, List<Int>>()
 
 fun loadCachedCoverSeedColor(coverPath: String): Color? {
     if (coverPath.isBlank()) return null
@@ -267,6 +330,39 @@ fun loadCachedCoverSeedColor(coverPath: String): Color? {
     // perf: cache both hits and misses by path and mtime to avoid repeat Palette decoding
     coverSeedCache[cacheKey] = extracted ?: Color.Transparent
     return extracted
+}
+
+fun loadCachedCoverPaletteSwatches(coverPath: String): List<Color> {
+    if (coverPath.isBlank()) return emptyList()
+    val file = File(coverPath)
+    if (!file.isFile) return emptyList()
+    val cacheKey = "$coverPath:${file.lastModified()}"
+    coverPaletteCache[cacheKey]?.let { cached ->
+        return cached.map { Color(it) }
+    }
+    val extracted = runCatching {
+        val bytes = file.readBytes()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching emptyList()
+        val palette = try {
+            Palette.from(bitmap)
+                .clearFilters()
+                .maximumColorCount(16)
+                .generate()
+        } finally {
+            bitmap.recycle()
+        }
+        selectDistinctCoverSwatches(
+            palette.swatches.map { CoverColorSwatch(argb = it.rgb, population = it.population) }
+        )
+    }.getOrDefault(emptyList())
+    coverPaletteCache[cacheKey] = extracted
+    return extracted.map { Color(it) }
+}
+
+fun resolveBookCoverSeedColor(book: SavedBookRecord, matchCoverAccent: Boolean): Color? {
+    if (!matchCoverAccent) return null
+    if (book.customAccentColor != null) return Color(book.customAccentColor)
+    return loadCachedCoverSeedColor(book.coverFilePath)
 }
 
 internal fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {

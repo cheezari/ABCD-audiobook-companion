@@ -129,6 +129,14 @@ fun ChapterDecoderApp(
         }
     }
 
+    val coverImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.handleBookCoverPicked(uri)
+        }
+    }
+
     val saveExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri: Uri? ->
@@ -225,9 +233,15 @@ fun ChapterDecoderApp(
                                 metadataPickerLauncher.launch(arrayOf("audio/*"))
                             },
                             onAddManualBook = { title, author -> viewModel.addManualBook(title, author) },
-                            onUpdateBookMetadata = { bookId, title, author ->
-                                viewModel.updateBookMetadata(bookId, title, author)
+                            onUpdateBookMetadata = { bookId, title, author, customAccentColor ->
+                                viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
                             },
+                            onPickBookCover = { bookId ->
+                                viewModel.preparePickBookCover(bookId)
+                                coverImagePickerLauncher.launch(arrayOf("image/*"))
+                            },
+                            onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
+                            onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
                             onRescanBookMetadata = { bookId ->
                                 viewModel.prepareMetadataProbe(bookId)
                                 metadataPickerLauncher.launch(arrayOf("audio/*"))
@@ -273,9 +287,15 @@ fun ChapterDecoderApp(
                                 onReadClipboard = { readTextFromClipboard(context) },
                                 onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
                                 onSpeedChanged = { bookId, newSpeed -> viewModel.updateBookSpeed(bookId, newSpeed) },
-                                onUpdateMetadata = { bookId, title, author ->
-                                    viewModel.updateBookMetadata(bookId, title, author)
+                                onUpdateMetadata = { bookId, title, author, customAccentColor ->
+                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
                                 },
+                                onPickBookCover = { bookId ->
+                                    viewModel.preparePickBookCover(bookId)
+                                    coverImagePickerLauncher.launch(arrayOf("image/*"))
+                                },
+                                onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
+                                onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
                                 onRescanAudioMetadata = { bookId ->
                                     viewModel.prepareMetadataProbe(bookId)
                                     metadataPickerLauncher.launch(arrayOf("audio/*"))
@@ -335,9 +355,15 @@ fun ChapterDecoderApp(
                                 },
                                 onReadClipboard = { readTextFromClipboard(context) },
                                 onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
-                                onUpdateMetadata = { bookId, title, author ->
-                                    viewModel.updateBookMetadata(bookId, title, author)
+                                onUpdateMetadata = { bookId, title, author, customAccentColor ->
+                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
                                 },
+                                onPickBookCover = { bookId ->
+                                    viewModel.preparePickBookCover(bookId)
+                                    coverImagePickerLauncher.launch(arrayOf("image/*"))
+                                },
+                                onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
+                                onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
                                 onRescanAudioMetadata = { bookId ->
                                     viewModel.prepareMetadataProbe(bookId)
                                     metadataPickerLauncher.launch(arrayOf("audio/*"))
