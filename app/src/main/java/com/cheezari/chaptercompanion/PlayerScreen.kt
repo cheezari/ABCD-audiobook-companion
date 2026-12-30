@@ -93,6 +93,17 @@ internal fun resolvePlayerChapterLabel(
     return rawTitle.ifEmpty { "Chapter $safeChapter" }
 }
 
+internal fun canSkipToNextChapter(
+    chapters: List<FinalChapter>,
+    positionMs: Long,
+    totalDurationMs: Long
+): Boolean {
+    if (chapters.isEmpty()) return false
+    val currentChapter = resolveChapterIndexForPosition(chapters, positionMs)
+    if (currentChapter < chapters.size) return true
+    return totalDurationMs > positionMs.coerceAtLeast(0L)
+}
+
 private fun bookTotalDurationMs(book: SavedBookRecord): Long {
     val seconds = book.totalDurationSeconds?.takeIf { it.isFinite() && it > 0.0 } ?: return 0L
     return (seconds * 1_000.0).roundToLong().coerceAtLeast(0L)
@@ -567,7 +578,11 @@ fun PlayerScreen(
                                 )
                                 onSeekTo(target, ListeningTriggerSource.UI)
                             },
-                            enabled = book.chapters.isNotEmpty(),
+                            enabled = canSkipToNextChapter(
+                                chapters = book.chapters,
+                                positionMs = effectivePositionMs,
+                                totalDurationMs = totalDurationMs
+                            ),
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(

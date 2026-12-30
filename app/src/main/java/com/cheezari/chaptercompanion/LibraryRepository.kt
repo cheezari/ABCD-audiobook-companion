@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -35,6 +37,18 @@ class LibraryRepository(
             )
         }
     }
+
+    fun observeAllBooks(): Flow<List<SavedBookRecord>> =
+        dao.observeAllBooksWithDetails().map { items ->
+            items.map { item ->
+                toSavedBookRecord(
+                    book = item.book,
+                    chapters = item.chapters,
+                    exportHistory = item.exportHistory,
+                    files = item.files
+                )
+            }
+        }
 
     suspend fun migrateLegacyJsonIfNeeded(): MigrationOutcome = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)

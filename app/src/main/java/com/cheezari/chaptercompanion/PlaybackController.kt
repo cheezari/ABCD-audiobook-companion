@@ -56,6 +56,7 @@ class PlaybackController(context: Context) {
 
     private var pendingSettings: AppPreferencesState? = null
     private var pendingLoad: PendingLoadRequest? = null
+    private var pendingClearBookId: String? = null
 
     private val controllerListener = object : MediaController.Listener {
         override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
@@ -159,6 +160,7 @@ class PlaybackController(context: Context) {
     fun release() {
         stopPositionPolling()
         pendingLoad = null
+        pendingClearBookId = null
         val controller = mediaController
         mediaController = null
         try {
@@ -202,6 +204,9 @@ class PlaybackController(context: Context) {
             speed = snappedSpeed,
             autoPlay = autoPlay
         )
+        if (pendingClearBookId == book.id) {
+            pendingClearBookId = null
+        }
         val controller = mediaController
         if (controller == null) {
             pendingLoad = request
@@ -225,6 +230,32 @@ class PlaybackController(context: Context) {
 
     fun pause() {
         mediaController?.pause()
+    }
+
+    fun stopAndClearIfActive(bookId: String) {
+        if (pendingLoad?.bookId == bookId) {
+            pendingLoad = null
+        }
+        if (_state.value.activeBookId == bookId) {
+            stopPositionPolling()
+            _state.update {
+                it.copy(
+                    activeBookId = null,
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    errorMessage = null,
+                    missingAudioBookId = null
+                )
+            }
+        }
+        val controller = mediaController
+        if (controller == null) {
+            pendingClearBookId = bookId
+            return
+        }
+        sendClearBookCommand(controller, bookId)
     }
 
     fun seekTo(positionMs: Long, trigger: ListeningTriggerSource) {
@@ -258,11 +289,24 @@ class PlaybackController(context: Context) {
 
     private fun flushPendingCommands(controller: MediaController) {
         pendingSettings?.let { sendSettingsCommand(controller, it) }
+        val clearBookId = pendingClearBookId
+        pendingClearBookId = null
+        if (clearBookId != null) {
+            // order: clear a deleted book before running any later queued load
+            sendClearBookCommand(controller, clearBookId)
+        }
         val load = pendingLoad
         pendingLoad = null
         if (load != null) {
             sendLoadBookCommand(controller, load)
         }
+    }
+
+    private fun sendClearBookCommand(controller: MediaController, bookId: String) {
+        val args = Bundle().apply {
+            putString(EXTRA_BOOK_ID, bookId)
+        }
+        controller.sendCustomCommand(SessionCommand(CMD_CLEAR_BOOK, Bundle.EMPTY), args)
     }
 
     private fun sendLoadBookCommand(controller: MediaController, request: PendingLoadRequest) {
@@ -292,11 +336,14 @@ class PlaybackController(context: Context) {
 
     private fun syncFromController(controller: MediaController) {
         val extras = controller.sessionExtras
+        val resolvedBookId = if (extras.containsKey(EXTRA_BOOK_ID)) {
+            extras.getString(EXTRA_BOOK_ID)?.takeIf { it.isNotBlank() }
+        } else {
+            controller.currentMediaItem?.mediaId ?: _state.value.activeBookId
+        }
         _state.update {
             it.copy(
-                activeBookId = extras.getString(EXTRA_BOOK_ID)
-                    ?: controller.currentMediaItem?.mediaId
-                    ?: it.activeBookId,
+                activeBookId = resolvedBookId,
                 isPlaying = controller.isPlaying,
                 isBuffering = controller.playbackState == Player.STATE_BUFFERING,
                 positionMs = controller.currentPosition.coerceAtLeast(0L),
@@ -314,15 +361,36 @@ class PlaybackController(context: Context) {
     }
 
     private fun syncExtras(extras: Bundle) {
-        val bookId = extras.getString(EXTRA_BOOK_ID)
+        val hasBookKey = extras.containsKey(EXTRA_BOOK_ID)
+        val bookId = if (hasBookKey) {
+            extras.getString(EXTRA_BOOK_ID)?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val errorMessage = extras.getString(EXTRA_ERROR_MESSAGE)
         val missingBookId = extras.getString(EXTRA_MISSING_AUDIO_BOOK_ID)
+        if (hasBookKey && bookId == null) {
+            stopPositionPolling()
+        }
         _state.update {
-            it.copy(
-                activeBookId = bookId ?: it.activeBookId,
-                errorMessage = errorMessage,
-                missingAudioBookId = missingBookId
-            )
+            val nextBookId = if (hasBookKey) bookId else it.activeBookId
+            if (hasBookKey && bookId == null) {
+                it.copy(
+                    activeBookId = null,
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    errorMessage = errorMessage,
+                    missingAudioBookId = missingBookId
+                )
+            } else {
+                it.copy(
+                    activeBookId = nextBookId,
+                    errorMessage = errorMessage,
+                    missingAudioBookId = missingBookId
+                )
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.cheezari.chaptercompanion
 
 import android.content.Intent
+import android.database.sqlite.SQLiteConstraintException
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Bundle
@@ -45,6 +46,7 @@ internal const val CMD_LOAD_BOOK = "com.cheezari.chaptercompanion.LOAD_BOOK"
 internal const val CMD_APPLY_SETTINGS = "com.cheezari.chaptercompanion.APPLY_SETTINGS"
 internal const val CMD_SEEK_WITH_TRIGGER = "com.cheezari.chaptercompanion.SEEK_WITH_TRIGGER"
 internal const val CMD_CLEAR_ERROR = "com.cheezari.chaptercompanion.CLEAR_ERROR"
+internal const val CMD_CLEAR_BOOK = "com.cheezari.chaptercompanion.CLEAR_BOOK"
 
 internal const val EXTRA_BOOK_ID = "book_id"
 internal const val EXTRA_START_POSITION_MS = "start_position_ms"
@@ -200,6 +202,7 @@ class PlaybackService : MediaLibraryService() {
                     .add(SessionCommand(CMD_APPLY_SETTINGS, Bundle.EMPTY))
                     .add(SessionCommand(CMD_SEEK_WITH_TRIGGER, Bundle.EMPTY))
                     .add(SessionCommand(CMD_CLEAR_ERROR, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_CLEAR_BOOK, Bundle.EMPTY))
                     .build()
             } else {
                 baseCommands
@@ -256,6 +259,15 @@ class PlaybackService : MediaLibraryService() {
                     lastErrorMessage = null
                     missingAudioBookId = null
                     publishSessionExtras()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                CMD_CLEAR_BOOK -> {
+                    val bookId = args.getString(EXTRA_BOOK_ID)?.takeIf { it.isNotBlank() }
+                        ?: return Futures.immediateFuture(
+                            SessionResult(SessionError.ERROR_BAD_VALUE)
+                        )
+                    clearBookIfActive(bookId)
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
 
@@ -613,6 +625,23 @@ class PlaybackService : MediaLibraryService() {
         watcherJob = null
     }
 
+    private fun clearBookIfActive(bookId: String) {
+        if (activeBookId != bookId) return
+        // order: invalidate in-flight loads and clear activeBookId/hasLoadedAudio before stopping so no PAUSE event writes for a deleted book
+        loadRequestToken += 1
+        activeBookId = null
+        activeChapters = emptyList()
+        activeLastListenedChapter = 1
+        activeHighestUnlockedChapter = 1
+        hasLoadedAudio = false
+        pausedAtMs = null
+        lastErrorMessage = null
+        missingAudioBookId = null
+        lastProgressSaveMs = 0L
+        stopAndClearPlayer()
+        publishSessionExtras()
+    }
+
     private fun stopAndClearPlayer() {
         stopChapterWatcher()
         // order: pause before clearing hasLoadedAudio so any PAUSE event belongs to the outgoing book
@@ -627,7 +656,11 @@ class PlaybackService : MediaLibraryService() {
         val repo = libraryRepository
         writeScope.launch {
             persistenceMutex.withLock {
-                block(repo)
+                try {
+                    block(repo)
+                } catch (_: SQLiteConstraintException) {
+                    // guard: skip orphaned listening events if the parent book was deleted concurrently
+                }
             }
         }
     }
@@ -799,7 +832,8 @@ class PlaybackService : MediaLibraryService() {
 
     private fun publishSessionExtras() {
         val extras = Bundle().apply {
-            activeBookId?.let { putString(EXTRA_BOOK_ID, it) }
+            // format: send empty string when cleared so IPC bundles distinguish cleared from omitted
+            putString(EXTRA_BOOK_ID, activeBookId.orEmpty())
             lastErrorMessage?.let { putString(EXTRA_ERROR_MESSAGE, it) }
             missingAudioBookId?.let { putString(EXTRA_MISSING_AUDIO_BOOK_ID, it) }
         }

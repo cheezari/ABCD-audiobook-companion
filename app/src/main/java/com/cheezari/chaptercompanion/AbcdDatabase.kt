@@ -16,6 +16,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToLong
 
 @Entity(tableName = "books")
@@ -294,6 +295,10 @@ interface LibraryDao {
     @Transaction
     @Query("SELECT * FROM books ORDER BY updatedAtMillis DESC")
     suspend fun getAllBooksWithDetails(): List<BookWithDetails>
+
+    @Transaction
+    @Query("SELECT * FROM books ORDER BY updatedAtMillis DESC")
+    fun observeAllBooksWithDetails(): Flow<List<BookWithDetails>>
 
     @Query("SELECT id FROM books")
     suspend fun getAllBookIds(): List<String>

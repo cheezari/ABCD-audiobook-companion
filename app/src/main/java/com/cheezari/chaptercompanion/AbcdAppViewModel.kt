@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -282,6 +283,14 @@ class AbcdAppViewModel(
             } finally {
                 initializationDone.complete(Unit)
             }
+            // order: observe Room only after startup migration completes so legacy rows never flicker before migration
+            repository.observeAllBooks()
+                .distinctUntilChanged()
+                .collect { books ->
+                    _uiState.update { state ->
+                        state.copy(savedBooks = books, hasLoadedBooks = true)
+                    }
+                }
         }
     }
 
@@ -562,9 +571,7 @@ class AbcdAppViewModel(
         val currentScreen = _uiState.value.currentScreen
         val shouldLeaveBookScreen = currentScreen == AppScreen.Book(bookId) ||
             currentScreen == AppScreen.Player(bookId)
-        if (playbackController.state.value.activeBookId == bookId) {
-            playbackController.pause()
-        }
+        playbackController.stopAndClearIfActive(bookId)
         if (shouldLeaveBookScreen) {
             persistScreen(AppScreen.Library)
         }

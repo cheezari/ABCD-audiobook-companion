@@ -157,4 +157,18 @@ class AbcdAppViewModelTest {
         assertEquals("Secret Betrayal", resolvePlayerChapterLabel(chapters, 2, highestUnlockedChapter = 2))
         assertEquals("Chapter 3", resolvePlayerChapterLabel(chapters, 3, highestUnlockedChapter = 3))
     }
+
+    @Test
+    fun canSkipToNextChapterDisablesLastChapterWhenDurationUnknownOrAtEnd() {
+        val chapters = listOf(
+            FinalChapter(startSeconds = 0.0, title = "One"),
+            FinalChapter(startSeconds = 600.0, title = "Two")
+        )
+
+        assertFalse(canSkipToNextChapter(emptyList(), positionMs = 0L, totalDurationMs = 1_000_000L))
+        assertTrue(canSkipToNextChapter(chapters, positionMs = 100_000L, totalDurationMs = 0L))
+        assertFalse(canSkipToNextChapter(chapters, positionMs = 600_000L, totalDurationMs = 0L))
+        assertTrue(canSkipToNextChapter(chapters, positionMs = 700_000L, totalDurationMs = 1_200_000L))
+        assertFalse(canSkipToNextChapter(chapters, positionMs = 1_200_000L, totalDurationMs = 1_200_000L))
+    }
 }
