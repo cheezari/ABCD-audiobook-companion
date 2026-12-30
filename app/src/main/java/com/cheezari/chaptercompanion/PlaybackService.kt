@@ -79,6 +79,7 @@ class PlaybackService : MediaLibraryService() {
 
     private var watcherJob: Job? = null
     private var loadRequestToken: Long = 0L
+    private var loadingBookId: String? = null
 
     private var activeBookId: String? = null
     private var activeChapters: List<FinalChapter> = emptyList()
@@ -438,75 +439,82 @@ class PlaybackService : MediaLibraryService() {
         autoPlay: Boolean
     ) {
         val requestToken = ++loadRequestToken
+        loadingBookId = bookId
         serviceScope.launch {
-            val previousBookId = activeBookId
-            if (previousBookId != null && previousBookId != bookId && hasLoadedAudio) {
-                persistProgressOnly(previousBookId, exoPlayer.currentPosition.coerceAtLeast(0L))
-            }
+            try {
+                val previousBookId = activeBookId
+                if (previousBookId != null && previousBookId != bookId && hasLoadedAudio) {
+                    persistProgressOnly(previousBookId, exoPlayer.currentPosition.coerceAtLeast(0L))
+                }
 
-            val book = libraryRepository.loadAllBooks().firstOrNull { it.id == bookId }
-            if (requestToken != loadRequestToken) return@launch
-            if (book == null) {
-                stopAndClearPlayer()
-                activeBookId = null
-                activeChapters = emptyList()
-                lastErrorMessage = "Book not found in library."
-                missingAudioBookId = null
-                publishSessionExtras()
-                return@launch
-            }
+                val book = libraryRepository.loadAllBooks().firstOrNull { it.id == bookId }
+                if (requestToken != loadRequestToken) return@launch
+                if (book == null) {
+                    stopAndClearPlayer()
+                    activeBookId = null
+                    activeChapters = emptyList()
+                    lastErrorMessage = "Book not found in library."
+                    missingAudioBookId = null
+                    publishSessionExtras()
+                    return@launch
+                }
 
-            val audioUri = book.audioFileUri?.takeIf { it.isNotBlank() }
-            if (audioUri == null) {
-                stopAndClearPlayer()
+                val audioUri = book.audioFileUri?.takeIf { it.isNotBlank() }
+                if (audioUri == null) {
+                    stopAndClearPlayer()
+                    activeBookId = book.id
+                    activeChapters = book.chapters
+                    activeLastListenedChapter = book.lastListenedChapter.coerceAtLeast(1)
+                    activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
+                    activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
+                    handleMissingAudio(book.id, startPositionMs, ListeningTriggerSource.UI)
+                    return@launch
+                }
+
+                val mediaItem = buildMediaItem(book, audioUri)
+                if (requestToken != loadRequestToken) return@launch
+
+                val wasAlreadyPlayWhenReady = exoPlayer.playWhenReady
+                if (wasAlreadyPlayWhenReady && !autoPlay) {
+                    // order: pause before swapping activeBookId so the PAUSE event belongs to the previous book
+                    exoPlayer.playWhenReady = false
+                }
                 activeBookId = book.id
                 activeChapters = book.chapters
-                activeLastListenedChapter = book.lastListenedChapter.coerceAtLeast(1)
-                activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
-                activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
-                handleMissingAudio(book.id, startPositionMs, ListeningTriggerSource.UI)
-                return@launch
-            }
-
-            val mediaItem = buildMediaItem(book, audioUri)
-            if (requestToken != loadRequestToken) return@launch
-
-            val wasAlreadyPlayWhenReady = exoPlayer.playWhenReady
-            if (wasAlreadyPlayWhenReady && !autoPlay) {
-                // order: pause before swapping activeBookId so the PAUSE event belongs to the previous book
-                exoPlayer.playWhenReady = false
-            }
-            activeBookId = book.id
-            activeChapters = book.chapters
-            activeLastListenedChapter = resolveChapterIndexForPosition(book.chapters, startPositionMs)
-            activeHighestUnlockedChapter = computeSyncedUnlockChapter(
-                currentHighestUnlocked = book.highestUnlockedChapter,
-                playbackChapter = activeLastListenedChapter,
-                syncEnabled = book.syncSummariesWithPlayback
-            )
-            activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
-            // order: clear pausedAtMs before prepare/play so fresh loads never trigger auto-rewind
-            pausedAtMs = null
-            lastErrorMessage = null
-            missingAudioBookId = null
-            lastProgressSaveMs = 0L
-            hasLoadedAudio = true
-            publishSessionExtras()
-
-            exoPlayer.setMediaItem(mediaItem, startPositionMs)
-            exoPlayer.setPlaybackSpeed(speed)
-            exoPlayer.skipSilenceEnabled = skipSilenceEnabled
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = autoPlay
-            if (autoPlay && wasAlreadyPlayWhenReady) {
-                persistEventAndProgress(
-                    bookId = book.id,
-                    eventType = ListeningEventType.PLAY,
-                    fromPositionMs = startPositionMs,
-                    toPositionMs = startPositionMs,
-                    trigger = ListeningTriggerSource.UI,
-                    nowMs = System.currentTimeMillis()
+                activeLastListenedChapter = resolveChapterIndexForPosition(book.chapters, startPositionMs)
+                activeHighestUnlockedChapter = computeSyncedUnlockChapter(
+                    currentHighestUnlocked = book.highestUnlockedChapter,
+                    playbackChapter = activeLastListenedChapter,
+                    syncEnabled = book.syncSummariesWithPlayback
                 )
+                activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
+                // order: clear pausedAtMs before prepare/play so fresh loads never trigger auto-rewind
+                pausedAtMs = null
+                lastErrorMessage = null
+                missingAudioBookId = null
+                lastProgressSaveMs = 0L
+                hasLoadedAudio = true
+                publishSessionExtras()
+
+                exoPlayer.setMediaItem(mediaItem, startPositionMs)
+                exoPlayer.setPlaybackSpeed(speed)
+                exoPlayer.skipSilenceEnabled = skipSilenceEnabled
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = autoPlay
+                if (autoPlay && wasAlreadyPlayWhenReady) {
+                    persistEventAndProgress(
+                        bookId = book.id,
+                        eventType = ListeningEventType.PLAY,
+                        fromPositionMs = startPositionMs,
+                        toPositionMs = startPositionMs,
+                        trigger = ListeningTriggerSource.UI,
+                        nowMs = System.currentTimeMillis()
+                    )
+                }
+            } finally {
+                if (requestToken == loadRequestToken) {
+                    loadingBookId = null
+                }
             }
         }
     }
@@ -626,9 +634,16 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun clearBookIfActive(bookId: String) {
-        if (activeBookId != bookId) return
-        // order: invalidate in-flight loads and clear activeBookId/hasLoadedAudio before stopping so no PAUSE event writes for a deleted book
-        loadRequestToken += 1
+        val isLoading = loadingBookId == bookId
+        val isActive = activeBookId == bookId
+        if (!isLoading && !isActive) return
+        if (isLoading) {
+            // order: invalidate only the matching in-flight load so another book loading can finish
+            loadRequestToken += 1
+            loadingBookId = null
+        }
+        if (!isActive) return
+        // order: clear activeBookId and hasLoadedAudio before stopping so no PAUSE event writes for a deleted book
         activeBookId = null
         activeChapters = emptyList()
         activeLastListenedChapter = 1
