@@ -2,17 +2,18 @@
 
 ## Current backlog item
 
-None — added `L2` to [docs/BACKLOG.md](BACKLOG.md) and wrapped up session.
+Phase 0 (`B1`–`B7`, `L1`, `P0`) is complete on `feat/phase-0-foundation-and-room` with a Pull Request open against `main`.
 
 ## Branch
 
-- `main` (latest release tag: `v1.1.3`).
+- `feat/phase-0-foundation-and-room` (branched from `docs/player-hardcover-design`, latest code commit `e570afb`).
 
 ## Last checks
 
-- GitHub Actions `CI Checks` run `52186675665` on `main` (`17b286f`): passed (`test-and-lint`, 2m 17s).
-- `python3 scripts/check_comment_reasons.py --staged` passed before commit.
+- `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease` passed (`BUILD SUCCESSFUL`, 64/64 unit tests, release R8 with Room `2.8.5` + KSP `2.3.16`, `lintVitalRelease`).
+- Final whole-branch review returned **Ready to merge/PR** (0 Critical, 0 Important findings).
+- `python3 scripts/check_comment_reasons.py --staged` passed across all Phase 0 commits.
 
 ## Exact next step
 
-Start one item from [docs/BACKLOG.md](BACKLOG.md) on a new branch (`B1` or `V1`).
+Wait for GitHub CI on the PR, verify Room migration and release R8 APK on Pixel 8 Pro, merge the PR into `main`, then start `P1` (Core Media3 player and synced summaries) on a new branch.
