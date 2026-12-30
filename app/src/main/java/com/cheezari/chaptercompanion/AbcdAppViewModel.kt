@@ -1,0 +1,940 @@
+package com.cheezari.chaptercompanion
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+sealed interface AppScreen {
+    data object Library : AppScreen
+    data class Book(val bookId: String) : AppScreen
+    data class ChapterInjector(val targetBookId: String?) : AppScreen
+    data object Settings : AppScreen
+}
+
+data class InjectorStagingState(
+    val stagedInputPath: String? = null,
+    val stagedOutputPath: String? = null,
+    val fileName: String = "",
+    val sourceExtension: String = "mp3",
+    val title: String = "",
+    val author: String = "",
+    val totalDurationSeconds: Double? = null,
+    val coverBytes: ByteArray? = null,
+    val lastExportedChapters: List<FinalChapter> = emptyList()
+) {
+    val stagedInputFile: File?
+        get() = stagedInputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+
+    val stagedOutputFile: File?
+        get() = stagedOutputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is InjectorStagingState) return false
+        return stagedInputPath == other.stagedInputPath &&
+            stagedOutputPath == other.stagedOutputPath &&
+            fileName == other.fileName &&
+            sourceExtension == other.sourceExtension &&
+            title == other.title &&
+            author == other.author &&
+            totalDurationSeconds == other.totalDurationSeconds &&
+            coverBytes.contentEquals(other.coverBytes) &&
+            lastExportedChapters == other.lastExportedChapters
+    }
+
+    override fun hashCode(): Int {
+        var result = stagedInputPath?.hashCode() ?: 0
+        result = 31 * result + (stagedOutputPath?.hashCode() ?: 0)
+        result = 31 * result + fileName.hashCode()
+        result = 31 * result + sourceExtension.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + author.hashCode()
+        result = 31 * result + (totalDurationSeconds?.hashCode() ?: 0)
+        result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
+        result = 31 * result + lastExportedChapters.hashCode()
+        return result
+    }
+}
+
+data class SnackbarMessageEvent(
+    val message: String,
+    val isError: Boolean = false
+)
+
+data class AbcdUiState(
+    val currentScreen: AppScreen,
+    val appSettings: AppPreferencesState,
+    val savedBooks: List<SavedBookRecord> = emptyList(),
+    val hasLoadedBooks: Boolean = false,
+    val cacheSizeLabel: String = "0.0 MB",
+    val lastFfmpegLog: String = "",
+    val lastErrorMessage: String = "",
+    val isBusy: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val availableUpdate: AppUpdateInfo? = null,
+    val showUpdateSheet: Boolean = false,
+    val injector: InjectorStagingState = InjectorStagingState()
+) {
+    val hasDiagnostics: Boolean
+        get() = lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()
+}
+
+internal const val STATE_SCREEN_TYPE = "screen_type"
+internal const val STATE_SCREEN_BOOK_ID = "screen_book_id"
+internal const val STATE_PENDING_PROBE_BOOK_ID = "pending_probe_book_id"
+internal const val STATE_STAGED_INPUT_PATH = "staged_input_path"
+internal const val STATE_STAGED_OUTPUT_PATH = "staged_output_path"
+internal const val STATE_INJECTOR_FILE_NAME = "injector_file_name"
+internal const val STATE_INJECTOR_EXTENSION = "injector_extension"
+internal const val STATE_INJECTOR_TITLE = "injector_title"
+internal const val STATE_INJECTOR_AUTHOR = "injector_author"
+internal const val STATE_INJECTOR_TOTAL_DURATION = "injector_total_duration"
+
+private const val SCREEN_TYPE_LIBRARY = "library"
+private const val SCREEN_TYPE_BOOK = "book"
+private const val SCREEN_TYPE_INJECTOR = "chapter_injector"
+private const val SCREEN_TYPE_SETTINGS = "settings"
+
+internal data class EncodedAppScreen(
+    val screenType: String,
+    val bookId: String?
+)
+
+internal data class InjectorTransition(
+    val screen: AppScreen,
+    val injector: InjectorStagingState,
+    val shouldDeleteStagedCache: Boolean
+)
+
+internal fun encodeAppScreen(screen: AppScreen): EncodedAppScreen {
+    return when (screen) {
+        AppScreen.Library -> EncodedAppScreen(SCREEN_TYPE_LIBRARY, null)
+        is AppScreen.Book -> EncodedAppScreen(SCREEN_TYPE_BOOK, screen.bookId)
+        is AppScreen.ChapterInjector -> EncodedAppScreen(SCREEN_TYPE_INJECTOR, screen.targetBookId)
+        AppScreen.Settings -> EncodedAppScreen(SCREEN_TYPE_SETTINGS, null)
+    }
+}
+
+internal fun decodeAppScreen(screenType: String?, bookId: String?): AppScreen {
+    return when (screenType) {
+        SCREEN_TYPE_BOOK -> if (!bookId.isNullOrBlank()) AppScreen.Book(bookId) else AppScreen.Library
+        SCREEN_TYPE_INJECTOR -> AppScreen.ChapterInjector(bookId?.takeIf { it.isNotBlank() })
+        SCREEN_TYPE_SETTINGS -> AppScreen.Settings
+        else -> AppScreen.Library
+    }
+}
+
+internal fun exitInjectorTransition(): InjectorTransition {
+    return InjectorTransition(
+        screen = AppScreen.Library,
+        injector = InjectorStagingState(),
+        shouldDeleteStagedCache = true
+    )
+}
+
+internal fun shouldClearInjectorCacheOnColdStart(hasSavedInstanceState: Boolean): Boolean {
+    return !hasSavedInstanceState
+}
+
+internal fun resolveRestoredScreen(
+    screen: AppScreen,
+    loadedBooks: List<SavedBookRecord>
+): AppScreen {
+    return if (screen is AppScreen.Book && loadedBooks.none { it.id == screen.bookId }) {
+        AppScreen.Library
+    } else {
+        screen
+    }
+}
+
+internal fun reconcileRestoredInjectorPaths(
+    current: InjectorStagingState,
+    initialInputPath: String?,
+    initialOutputPath: String?,
+    inputExists: Boolean,
+    outputExists: Boolean
+): InjectorStagingState {
+    val nextInput = if (current.stagedInputPath == initialInputPath && !inputExists) {
+        null
+    } else {
+        current.stagedInputPath
+    }
+    val nextOutput = if (current.stagedOutputPath == initialOutputPath && !outputExists) {
+        null
+    } else {
+        current.stagedOutputPath
+    }
+    return if (nextInput == current.stagedInputPath && nextOutput == current.stagedOutputPath) {
+        current
+    } else {
+        current.copy(stagedInputPath = nextInput, stagedOutputPath = nextOutput)
+    }
+}
+
+class AbcdAppViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
+    private val repository = LibraryRepository(
+        context = application,
+        database = AbcdDatabase.getInstance(application)
+    )
+    private val bookMutationMutex = Mutex()
+    // order: wait for startup migration and initial load before mutations or picker callbacks read savedBooks
+    private val initializationDone = CompletableDeferred<Unit>()
+
+    private val _uiState = MutableStateFlow(
+        AbcdUiState(
+            currentScreen = decodeAppScreen(
+                screenType = savedStateHandle[STATE_SCREEN_TYPE],
+                bookId = savedStateHandle[STATE_SCREEN_BOOK_ID]
+            ),
+            appSettings = loadAppPreferences(application),
+            injector = restoreInjectorStagingState()
+        )
+    )
+    val uiState: StateFlow<AbcdUiState> = _uiState.asStateFlow()
+
+    // guard: buffer events so startup migration errors emitted before collection are delivered once
+    private val _snackbarEvents = Channel<SnackbarMessageEvent>(Channel.BUFFERED)
+    val snackbarEvents: Flow<SnackbarMessageEvent> = _snackbarEvents.receiveAsFlow()
+
+    init {
+        viewModelScope.launch {
+            try {
+                val initialInjector = _uiState.value.injector
+                val migrationOutcome = repository.migrateLegacyJsonIfNeeded()
+                val books = repository.loadAllBooks()
+                val (inputExists, outputExists, cacheLabel) = withContext(Dispatchers.IO) {
+                    val hasInput = initialInjector.stagedInputPath?.let { File(it).isFile } == true
+                    val hasOutput = initialInjector.stagedOutputPath?.let { File(it).isFile } == true
+                    Triple(hasInput, hasOutput, formatCacheSizeLabel(getApplication()))
+                }
+
+                _uiState.update { state ->
+                    val nextScreen = resolveRestoredScreen(state.currentScreen, books)
+                    if (nextScreen != state.currentScreen) {
+                        persistScreen(nextScreen)
+                    }
+                    val nextInjector = reconcileRestoredInjectorPaths(
+                        current = state.injector,
+                        initialInputPath = initialInjector.stagedInputPath,
+                        initialOutputPath = initialInjector.stagedOutputPath,
+                        inputExists = inputExists,
+                        outputExists = outputExists
+                    )
+                    if (nextInjector != state.injector) {
+                        persistInjectorStaging(nextInjector)
+                    }
+                    state.copy(
+                        currentScreen = nextScreen,
+                        savedBooks = books,
+                        hasLoadedBooks = true,
+                        cacheSizeLabel = cacheLabel,
+                        injector = nextInjector
+                    )
+                }
+
+                if (migrationOutcome is MigrationOutcome.Failed) {
+                    emitSnackbar(migrationOutcome.message, isError = true)
+                }
+            } finally {
+                initializationDone.complete(Unit)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        // product: delete staged injector audio when the Activity finishes permanently
+        clearEphemeralInjectorCache(getApplication())
+        super.onCleared()
+    }
+
+    fun openBook(bookId: String) {
+        setScreen(AppScreen.Book(bookId))
+    }
+
+    fun openSettings() {
+        refreshCacheLabel()
+        setScreen(AppScreen.Settings)
+    }
+
+    fun openChapterInjector(targetBookId: String?) {
+        val targetBook = targetBookId?.let { id ->
+            _uiState.value.savedBooks.firstOrNull { it.id == id }
+        }
+        val nextInjector = _uiState.value.injector.copy(
+            title = targetBook?.title.orEmpty(),
+            author = targetBook?.author.orEmpty(),
+            lastExportedChapters = emptyList()
+        )
+        val nextScreen = AppScreen.ChapterInjector(targetBookId)
+        persistScreen(nextScreen)
+        persistInjectorStaging(nextInjector)
+        _uiState.update { state ->
+            state.copy(
+                currentScreen = nextScreen,
+                injector = nextInjector
+            )
+        }
+    }
+
+    fun exitChapterInjector() {
+        val transition = exitInjectorTransition()
+        persistScreen(transition.screen)
+        persistInjectorStaging(transition.injector)
+        _uiState.update { state ->
+            state.copy(
+                currentScreen = transition.screen,
+                injector = transition.injector
+            )
+        }
+        if (transition.shouldDeleteStagedCache) {
+            viewModelScope.launch(Dispatchers.IO) {
+                clearEphemeralInjectorCache(getApplication())
+                refreshCacheLabelInternal()
+            }
+        }
+    }
+
+    fun navigateBackToLibrary() {
+        if (_uiState.value.currentScreen is AppScreen.ChapterInjector) {
+            exitChapterInjector()
+        } else {
+            setScreen(AppScreen.Library)
+        }
+    }
+
+    fun prepareMetadataProbe(targetBookId: String?) {
+        savedStateHandle[STATE_PENDING_PROBE_BOOK_ID] = targetBookId
+    }
+
+    fun handleMetadataFilePicked(uri: Uri) {
+        val targetId: String? = savedStateHandle[STATE_PENDING_PROBE_BOOK_ID]
+        savedStateHandle[STATE_PENDING_PROBE_BOOK_ID] = null
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val appContext = getApplication<Application>()
+                val bookId = targetId ?: UUID.randomUUID().toString()
+                val existingCover = _uiState.value.savedBooks
+                    .firstOrNull { it.id == targetId }
+                    ?.coverFilePath
+                    .orEmpty()
+                val (meta, coverPath) = withContext(Dispatchers.IO) {
+                    val probed = probeAudioBookMetadata(appContext, uri)
+                    var cover = saveCoverBytesToDisk(appContext, bookId, probed.coverBytes)
+                    if (cover.isBlank()) {
+                        if (existingCover.isNotBlank() && File(existingCover).exists()) {
+                            cover = existingCover
+                        } else {
+                            val lookupTitle = probed.title.ifBlank {
+                                probed.displayName.substringBeforeLast('.')
+                            }
+                            cover = fetchBookCoverFromOpenLibrary(
+                                context = appContext,
+                                bookId = bookId,
+                                title = lookupTitle,
+                                author = probed.author
+                            )
+                        }
+                    }
+                    probed to cover
+                }
+
+                if (targetId != null) {
+                    updateBook(targetId) { existing ->
+                        existing.copy(
+                            title = existing.title.ifBlank {
+                                meta.title.ifBlank { meta.displayName.substringBeforeLast('.') }
+                            },
+                            author = existing.author.ifBlank { meta.author },
+                            sourceFileName = meta.displayName,
+                            sourceExtension = meta.extension,
+                            coverFilePath = coverPath.ifBlank { existing.coverFilePath },
+                            totalDurationSeconds = meta.totalDurationSeconds ?: existing.totalDurationSeconds,
+                            chapters = if (meta.chapters.isNotEmpty()) meta.chapters else existing.chapters
+                        )
+                    }
+                    emitSnackbar(
+                        if (meta.chapters.isNotEmpty()) {
+                            "Updated metadata (${meta.chapters.size} chapters)."
+                        } else {
+                            "Updated audio duration. No embedded chapters found."
+                        }
+                    )
+                } else {
+                    val newRecord = SavedBookRecord(
+                        id = bookId,
+                        title = meta.title
+                            .ifBlank { meta.displayName.substringBeforeLast('.') }
+                            .trim()
+                            .ifBlank { "Untitled Book" },
+                        author = meta.author.trim(),
+                        sourceFileName = meta.displayName,
+                        sourceExtension = meta.extension,
+                        coverFilePath = coverPath,
+                        totalDurationSeconds = meta.totalDurationSeconds,
+                        chapters = meta.chapters,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    insertBookInStateAndDb(newRecord)
+                    setScreen(AppScreen.Book(bookId))
+                    emitSnackbar(
+                        if (meta.chapters.isNotEmpty()) {
+                            "Added book with ${meta.chapters.size} chapters."
+                        } else {
+                            "Added book. No embedded chapters found."
+                        }
+                    )
+                }
+                refreshCacheLabelInternal()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not read audiobook metadata."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Metadata error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun addManualBook(title: String, author: String) {
+        val newId = UUID.randomUUID().toString()
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                val coverPath = withContext(Dispatchers.IO) {
+                    fetchBookCoverFromOpenLibrary(getApplication(), newId, title, author)
+                }
+                val record = SavedBookRecord(
+                    id = newId,
+                    title = title,
+                    author = author,
+                    coverFilePath = coverPath,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                insertBookInStateAndDb(record)
+                setScreen(AppScreen.Book(newId))
+                emitSnackbar("Added book to Library.")
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun updateBookMetadata(bookId: String, title: String, author: String) {
+        updateBook(bookId) { it.copy(title = title, author = author) }
+        emitSnackbar("Updated book details.")
+    }
+
+    fun toggleBookRead(bookId: String, isRead: Boolean) {
+        // ux: keep order when marking read; bump to active when moving back to unread
+        updateBook(bookId, bumpTimestamp = !isRead) { it.copy(isRead = isRead) }
+        emitSnackbar(if (isRead) "Marked as read." else "Moved back to Library.")
+    }
+
+    fun deleteBook(bookId: String) {
+        val target = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
+        val shouldLeaveBookScreen = _uiState.value.currentScreen == AppScreen.Book(bookId)
+        if (shouldLeaveBookScreen) {
+            persistScreen(AppScreen.Library)
+        }
+        _uiState.update { state ->
+            state.copy(
+                savedBooks = state.savedBooks.filterNot { it.id == bookId },
+                currentScreen = if (shouldLeaveBookScreen) AppScreen.Library else state.currentScreen
+            )
+        }
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                repository.deleteBook(bookId)
+            }
+            if (target?.coverFilePath?.isNotBlank() == true) {
+                withContext(Dispatchers.IO) { File(target.coverFilePath).delete() }
+            }
+        }
+        emitSnackbar("Removed book from Library.")
+    }
+
+    fun generateSummary(bookId: String) {
+        val target = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return
+        val settings = _uiState.value.appSettings
+        if (settings.openRouterApiKey.isBlank()) {
+            emitSnackbar("Add an OpenRouter API key in Settings first.")
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                val generated = executeWithRetry(maxRetries = settings.maxRetries) {
+                    fetchOpenRouterChapterSummaries(
+                        apiKey = settings.openRouterApiKey.trim(),
+                        useFreeApisOnly = settings.useFreeApisOnly,
+                        promptStyle = settings.summaryPromptStyle,
+                        customPrompt = settings.customSummaryPrompt,
+                        title = target.title,
+                        author = target.author,
+                        timeoutSeconds = settings.timeoutSeconds
+                    )
+                }
+                updateBook(bookId) { it.copy(savedSummaryText = generated) }
+                emitSnackbar("Summary saved to Library.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Request failed."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Summary error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun updateBookSummary(bookId: String, summary: String) {
+        updateBook(bookId) { it.copy(savedSummaryText = summary) }
+    }
+
+    fun updateBookBookmark(bookId: String, chapter: Int) {
+        updateBook(bookId) { it.copy(lastListenedChapter = chapter.coerceAtLeast(1)) }
+    }
+
+    fun updateBookSpeed(bookId: String, newSpeed: Float) {
+        val defaultSpeed = _uiState.value.appSettings.defaultListeningSpeed
+        val override = normalizeBookSpeedOverride(newSpeed, defaultSpeed)
+        updateBook(bookId) { it.copy(listeningSpeedOverride = override) }
+    }
+
+    fun handleInjectorFilePicked(uri: Uri) {
+        val clearedChaptersState = _uiState.value.injector.copy(lastExportedChapters = emptyList())
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                lastErrorMessage = "",
+                injector = clearedChaptersState
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val appContext = getApplication<Application>()
+                val (meta, copied) = withContext(Dispatchers.IO) {
+                    clearEphemeralInjectorCache(appContext)
+                    val probed = probeAudioBookMetadata(appContext, uri)
+                    val staged = copyUriToCache(appContext, uri, probed.displayName)
+                    probed to staged
+                }
+                val nextInjector = InjectorStagingState(
+                    stagedInputPath = copied.absolutePath,
+                    stagedOutputPath = null,
+                    fileName = meta.displayName,
+                    sourceExtension = meta.extension,
+                    title = meta.title.ifBlank { meta.displayName.substringBeforeLast('.') },
+                    author = meta.author,
+                    totalDurationSeconds = meta.totalDurationSeconds,
+                    coverBytes = meta.coverBytes,
+                    lastExportedChapters = emptyList()
+                )
+                persistInjectorStaging(nextInjector)
+                _uiState.update { it.copy(injector = nextInjector) }
+                refreshCacheLabelInternal()
+                emitSnackbar("Staged ${meta.extension.uppercase()} file for chapter detection.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Staging failed."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Staging error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun prepareExportOutput(
+        builtFile: File,
+        chapters: List<FinalChapter>,
+        extension: String,
+        title: String,
+        originalName: String
+    ): String {
+        val nextInjector = _uiState.value.injector.copy(
+            stagedOutputPath = builtFile.absolutePath,
+            lastExportedChapters = chapters
+        )
+        persistInjectorStaging(nextInjector)
+        _uiState.update { it.copy(injector = nextInjector) }
+        val baseName = title.ifBlank { originalName.substringBeforeLast('.') }
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .trim()
+            .ifBlank { "Audiobook" }
+        return "${baseName}_Chapterized.$extension"
+    }
+
+    fun handleExportDestinationSelected(destUri: Uri) {
+        val outFile = _uiState.value.injector.stagedOutputFile
+        if (outFile == null || !outFile.exists()) return
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                val appContext = getApplication<Application>()
+                exportCacheFileToUri(appContext, outFile, destUri)
+                withContext(Dispatchers.IO) {
+                    outFile.delete()
+                    clearEphemeralInjectorCache(appContext)
+                }
+                val nextInjector = _uiState.value.injector.copy(
+                    stagedInputPath = null,
+                    stagedOutputPath = null
+                )
+                persistInjectorStaging(nextInjector)
+                _uiState.update { it.copy(injector = nextInjector) }
+                refreshCacheLabelInternal()
+                emitSnackbar("Saved chapterized copy. Ready in Voice Audiobook Player.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Save failed."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Save error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun saveChaptersToLibrary(
+        targetBookId: String?,
+        chapters: List<FinalChapter>,
+        duration: Double?
+    ) {
+        val snapshot = _uiState.value.injector
+        val exportRec = ExportRecord(
+            id = UUID.randomUUID().toString(),
+            exportedAtMillis = System.currentTimeMillis(),
+            fileLabel = "Chapterized.${snapshot.sourceExtension}",
+            chapterCount = chapters.size
+        )
+        viewModelScope.launch {
+            initializationDone.await()
+            if (targetBookId != null && _uiState.value.savedBooks.any { it.id == targetBookId }) {
+                updateBook(targetBookId) { existing ->
+                    existing.copy(
+                        chapters = chapters,
+                        totalDurationSeconds = duration ?: existing.totalDurationSeconds,
+                        exportHistory = listOf(exportRec) + existing.exportHistory
+                    )
+                }
+                emitSnackbar("Saved ${chapters.size} chapters to Library.")
+                clearInjectorAndNavigate(AppScreen.Book(targetBookId))
+            } else {
+                val newId = UUID.randomUUID().toString()
+                val cleanTitle = snapshot.title.trim().ifBlank { "Untitled Book" }
+                val appContext = getApplication<Application>()
+                val coverPath = withContext(Dispatchers.IO) {
+                    saveCoverBytesToDisk(appContext, newId, snapshot.coverBytes)
+                        .ifBlank {
+                            fetchBookCoverFromOpenLibrary(appContext, newId, cleanTitle, snapshot.author)
+                        }
+                }
+                val record = SavedBookRecord(
+                    id = newId,
+                    title = cleanTitle,
+                    author = snapshot.author.trim(),
+                    sourceFileName = snapshot.fileName,
+                    sourceExtension = snapshot.sourceExtension,
+                    coverFilePath = coverPath,
+                    totalDurationSeconds = duration,
+                    chapters = chapters,
+                    exportHistory = listOf(exportRec),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                insertBookInStateAndDb(record)
+                emitSnackbar("Saved book and ${chapters.size} chapters to Library.")
+                clearInjectorAndNavigate(AppScreen.Book(newId))
+            }
+        }
+    }
+
+    fun recordFfmpegLog(log: String) {
+        _uiState.update { it.copy(lastFfmpegLog = log) }
+    }
+
+    fun recordError(message: String) {
+        _uiState.update { it.copy(lastErrorMessage = message) }
+    }
+
+    fun showMessage(message: String) {
+        emitSnackbar(message)
+    }
+
+    fun updateSettings(transform: (AppPreferencesState) -> AppPreferencesState) {
+        val current = _uiState.value.appSettings
+        val updated = updateAndSavePreferences(getApplication(), current, transform)
+        val channelChanged = updated.betaUpdatesEnabled != current.betaUpdatesEnabled
+        _uiState.update { state ->
+            state.copy(
+                appSettings = updated,
+                availableUpdate = if (channelChanged) null else state.availableUpdate,
+                showUpdateSheet = if (channelChanged) false else state.showUpdateSheet
+            )
+        }
+    }
+
+    fun exportLibraryBackup(destUri: Uri) {
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val books = _uiState.value.savedBooks
+                val count = exportLibraryBackupToUri(getApplication(), books, destUri)
+                emitSnackbar(formatLibraryExportSummary(count))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not export library."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Export error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun importLibraryBackup(sourceUri: Uri) {
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val imported = importLibraryBackupFromUri(getApplication(), sourceUri)
+                if (imported.isEmpty()) {
+                    emitSnackbar("Backup file contains no books.")
+                } else {
+                    val result = mergeImportedBooks(_uiState.value.savedBooks, imported)
+                    _uiState.update { it.copy(savedBooks = result.mergedBooks) }
+                    bookMutationMutex.withLock {
+                        repository.replaceAllBooks(result.mergedBooks)
+                    }
+                    emitSnackbar(formatLibraryImportSummary(result))
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not import library."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Import error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { clearAppCacheFiles(getApplication()) }
+            val nextInjector = _uiState.value.injector.copy(
+                stagedInputPath = null,
+                stagedOutputPath = null
+            )
+            persistInjectorStaging(nextInjector)
+            _uiState.update { it.copy(injector = nextInjector) }
+            refreshCacheLabelInternal()
+            emitSnackbar("Cleared cached temporary files.")
+        }
+    }
+
+    fun buildDiagnosticReportText(status: String): String {
+        val state = _uiState.value
+        return formatDiagnosticReport(
+            status = status,
+            sourceExtension = state.injector.sourceExtension,
+            chapterCount = state.injector.lastExportedChapters.size,
+            ffmpegLog = state.lastFfmpegLog,
+            lastError = state.lastErrorMessage
+        )
+    }
+
+    fun checkForUpdates() {
+        val includeBeta = _uiState.value.appSettings.betaUpdatesEnabled
+        _uiState.update { it.copy(isCheckingUpdate = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                when (
+                    val result = checkForAppUpdate(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        includeBeta = includeBeta
+                    )
+                ) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        _uiState.update {
+                            it.copy(availableUpdate = result.update, showUpdateSheet = true)
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        _uiState.update { it.copy(availableUpdate = null) }
+                        emitSnackbar("You're on the latest version (v${result.currentVersionName}).")
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not check for updates."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Update check error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isCheckingUpdate = false) }
+            }
+        }
+    }
+
+    fun setUpdateSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showUpdateSheet = visible) }
+    }
+
+    fun downloadUpdate(update: AppUpdateInfo, onApkReady: (File) -> Unit) {
+        _uiState.update {
+            it.copy(isDownloadingUpdate = true, downloadProgress = 0f, lastErrorMessage = "")
+        }
+        viewModelScope.launch {
+            try {
+                val apkFile = downloadUpdateApk(getApplication(), update) { progress ->
+                    _uiState.update { it.copy(downloadProgress = progress) }
+                }
+                _uiState.update { it.copy(showUpdateSheet = false) }
+                refreshCacheLabelInternal()
+                onApkReady(apkFile)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Could not download update."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar("Update download error: $msg", isError = true)
+            } finally {
+                _uiState.update { it.copy(isDownloadingUpdate = false) }
+            }
+        }
+    }
+
+    private fun restoreInjectorStagingState(): InjectorStagingState {
+        return InjectorStagingState(
+            stagedInputPath = savedStateHandle[STATE_STAGED_INPUT_PATH],
+            stagedOutputPath = savedStateHandle[STATE_STAGED_OUTPUT_PATH],
+            fileName = savedStateHandle[STATE_INJECTOR_FILE_NAME] ?: "",
+            sourceExtension = savedStateHandle[STATE_INJECTOR_EXTENSION] ?: "mp3",
+            title = savedStateHandle[STATE_INJECTOR_TITLE] ?: "",
+            author = savedStateHandle[STATE_INJECTOR_AUTHOR] ?: "",
+            totalDurationSeconds = savedStateHandle[STATE_INJECTOR_TOTAL_DURATION]
+        )
+    }
+
+    private fun persistScreen(screen: AppScreen) {
+        val encoded = encodeAppScreen(screen)
+        savedStateHandle[STATE_SCREEN_TYPE] = encoded.screenType
+        savedStateHandle[STATE_SCREEN_BOOK_ID] = encoded.bookId
+    }
+
+    private fun persistInjectorStaging(injector: InjectorStagingState) {
+        savedStateHandle[STATE_STAGED_INPUT_PATH] = injector.stagedInputPath
+        savedStateHandle[STATE_STAGED_OUTPUT_PATH] = injector.stagedOutputPath
+        savedStateHandle[STATE_INJECTOR_FILE_NAME] = injector.fileName
+        savedStateHandle[STATE_INJECTOR_EXTENSION] = injector.sourceExtension
+        savedStateHandle[STATE_INJECTOR_TITLE] = injector.title
+        savedStateHandle[STATE_INJECTOR_AUTHOR] = injector.author
+        savedStateHandle[STATE_INJECTOR_TOTAL_DURATION] = injector.totalDurationSeconds
+    }
+
+    private fun setScreen(screen: AppScreen) {
+        persistScreen(screen)
+        _uiState.update { it.copy(currentScreen = screen) }
+    }
+
+    private fun clearInjectorAndNavigate(destination: AppScreen) {
+        val cleared = InjectorStagingState()
+        persistScreen(destination)
+        persistInjectorStaging(cleared)
+        _uiState.update { it.copy(currentScreen = destination, injector = cleared) }
+        viewModelScope.launch(Dispatchers.IO) {
+            clearEphemeralInjectorCache(getApplication())
+            refreshCacheLabelInternal()
+        }
+    }
+
+    private fun updateBook(
+        bookId: String,
+        bumpTimestamp: Boolean = true,
+        transform: (SavedBookRecord) -> SavedBookRecord
+    ) {
+        var updatedRecord: SavedBookRecord? = null
+        _uiState.update { state ->
+            updatedRecord = null
+            val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            val transformed = transform(existing)
+            val updated = if (bumpTimestamp) {
+                transformed.copy(updatedAtMillis = System.currentTimeMillis())
+            } else {
+                transformed
+            }
+            updatedRecord = updated
+            val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        val toPersist = updatedRecord ?: return
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                repository.upsertBook(toPersist)
+            }
+        }
+    }
+
+    private suspend fun insertBookInStateAndDb(record: SavedBookRecord) {
+        initializationDone.await()
+        _uiState.update { state ->
+            val sorted = (listOf(record) + state.savedBooks.filterNot { it.id == record.id })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        bookMutationMutex.withLock {
+            repository.upsertBook(record)
+        }
+    }
+
+    private fun refreshCacheLabel() {
+        viewModelScope.launch { refreshCacheLabelInternal() }
+    }
+
+    private suspend fun refreshCacheLabelInternal() {
+        val label = withContext(Dispatchers.IO) { formatCacheSizeLabel(getApplication()) }
+        _uiState.update { it.copy(cacheSizeLabel = label) }
+    }
+
+    private fun emitSnackbar(message: String, isError: Boolean = false) {
+        _snackbarEvents.trySend(SnackbarMessageEvent(message = message, isError = isError))
+    }
+}
