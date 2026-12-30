@@ -870,6 +870,7 @@ fun ChapterInjectorScreen(
                         )
                         Surface(
                             onClick = { showAddBreakSheet = true },
+                            enabled = !busy,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -920,7 +921,7 @@ fun ChapterInjectorScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(shape)
-                                        .clickable {
+                                        .clickable(enabled = !busy) {
                                             val flagIndex = reviewState.flags.indexOfFirst { it.id == pause.id }
                                             if (flagIndex >= 0) selectFlagAt(flagIndex)
                                             editingPause = pause
@@ -937,6 +938,7 @@ fun ChapterInjectorScreen(
                                     ) {
                                         Checkbox(
                                             checked = pause.isSelected,
+                                            enabled = !busy,
                                             onCheckedChange = { checked ->
                                                 val nextStatus = if (checked) {
                                                     FlagReviewStatus.APPROVED
@@ -1296,7 +1298,8 @@ private fun FlagProgressBar(
                     .fillMaxWidth()
                     .height(48.dp)
                     .padding(horizontal = 10.dp)
-                    .pointerInput(flags, durationMs) {
+                    .pointerInput(flags, durationMs, enabled) {
+                        if (!enabled) return@pointerInput
                         detectTapGestures { offset ->
                             if (size.width <= 0) return@detectTapGestures
                             val tapThresholdPx = 24.dp.toPx()

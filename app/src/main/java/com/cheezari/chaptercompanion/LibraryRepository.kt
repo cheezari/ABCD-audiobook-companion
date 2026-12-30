@@ -149,6 +149,30 @@ class LibraryRepository(
         }
     }
 
+    suspend fun upsertBookAndLinkAudioFile(
+        record: SavedBookRecord,
+        uri: String,
+        durationMs: Long,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val file = BookFileEntity(
+            id = "${record.id}_file_0",
+            bookId = record.id,
+            uri = uri,
+            orderIndex = 0,
+            durationMs = durationMs.coerceAtLeast(0L)
+        )
+        database.withTransaction {
+            upsertBookRecords(listOf(record))
+            dao.replaceFilesForBook(record.id, listOf(file))
+            dao.updateAudioState(
+                bookId = record.id,
+                audioState = AUDIO_STATE_PLAYABLE,
+                updatedAtMillis = updatedAtMillis
+            )
+        }
+    }
+
     suspend fun markBookAudioMissing(
         bookId: String,
         updatedAtMillis: Long

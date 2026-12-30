@@ -207,4 +207,30 @@ class ChapterInjectorReviewTest {
         assertEquals(listOf(exportRecord), updated.exportHistory)
         assertEquals(AUDIO_STATE_PLAYABLE, updated.audioState)
     }
+
+    @Test
+    fun resolvePostExportAttachDecisionSkipsDialogWhenPersistablePermissionMissing() {
+        assertEquals(
+            PostExportAttachDecision.NoTarget,
+            resolvePostExportAttachDecision(targetBookId = null, targetBookExists = false, persistableGranted = true)
+        )
+        assertEquals(
+            PostExportAttachDecision.NoTarget,
+            resolvePostExportAttachDecision(targetBookId = "missing", targetBookExists = false, persistableGranted = false)
+        )
+        assertEquals(
+            PostExportAttachDecision.OfferAttach,
+            resolvePostExportAttachDecision(targetBookId = "b1", targetBookExists = true, persistableGranted = true)
+        )
+        val denied = resolvePostExportAttachDecision(
+            targetBookId = "b1",
+            targetBookExists = true,
+            persistableGranted = false
+        )
+        assertTrue(denied is PostExportAttachDecision.CannotAttach)
+        assertEquals(
+            resolveRelinkPermissionResult(persistableGranted = false),
+            (denied as PostExportAttachDecision.CannotAttach).warning
+        )
+    }
 }

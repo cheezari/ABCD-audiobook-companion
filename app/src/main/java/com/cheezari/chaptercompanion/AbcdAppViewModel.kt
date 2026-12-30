@@ -224,6 +224,26 @@ internal fun shouldShowMatchPlaybackPrompt(book: SavedBookRecord): Boolean {
         book.lastListenedChapter.coerceAtLeast(1) > book.highestUnlockedChapter.coerceAtLeast(1)
 }
 
+internal sealed interface PostExportAttachDecision {
+    data object OfferAttach : PostExportAttachDecision
+    data object NoTarget : PostExportAttachDecision
+    data class CannotAttach(val warning: String) : PostExportAttachDecision
+}
+
+internal fun resolvePostExportAttachDecision(
+    targetBookId: String?,
+    targetBookExists: Boolean,
+    persistableGranted: Boolean
+): PostExportAttachDecision {
+    if (targetBookId == null || !targetBookExists) return PostExportAttachDecision.NoTarget
+    val warning = resolveRelinkPermissionResult(persistableGranted)
+    return if (warning != null) {
+        PostExportAttachDecision.CannotAttach(warning)
+    } else {
+        PostExportAttachDecision.OfferAttach
+    }
+}
+
 internal fun applyAttachExportedChapters(
     existing: SavedBookRecord,
     displayName: String,
@@ -1026,9 +1046,14 @@ class AbcdAppViewModel(
                     stagedOutputPath = null
                 )
                 persistInjectorStaging(nextInjector)
-                val shouldOfferAttach = targetBookId != null &&
+                val targetBookExists = targetBookId != null &&
                     _uiState.value.savedBooks.any { it.id == targetBookId }
-                val attachRequest = if (shouldOfferAttach) {
+                val attachDecision = resolvePostExportAttachDecision(
+                    targetBookId = targetBookId,
+                    targetBookExists = targetBookExists,
+                    persistableGranted = persistableGranted
+                )
+                val attachRequest = if (attachDecision is PostExportAttachDecision.OfferAttach && targetBookId != null) {
                     PendingAttachExport(
                         bookId = targetBookId,
                         uriString = destUri.toString(),
@@ -1048,6 +1073,10 @@ class AbcdAppViewModel(
                 }
                 refreshCacheLabelInternal()
                 emitSnackbar("Saved chapterized copy. Ready in Voice Audiobook Player.")
+                if (attachDecision is PostExportAttachDecision.CannotAttach) {
+                    // guard: skip the Attach dialog when persistable read access was not granted
+                    emitSnackbar(attachDecision.warning, isError = true)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -1117,9 +1146,8 @@ class AbcdAppViewModel(
                         ?.takeIf { it.isFinite() && it > 0.0 }
                         ?.let { (it * 1_000.0).roundToLong() }
                         ?: 0L
-                    repository.upsertBook(metadataUpdated)
-                    repository.linkBookAudioFile(
-                        bookId = request.bookId,
+                    repository.upsertBookAndLinkAudioFile(
+                        record = metadataUpdated,
                         uri = request.uriString,
                         durationMs = durationMs,
                         updatedAtMillis = nowMs
