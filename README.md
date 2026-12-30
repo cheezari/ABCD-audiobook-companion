@@ -25,53 +25,19 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 
 ### Implemented (Available Now)
 
-#### Library
-
-- Opens directly to your saved books with a cover-tinted card for your active book.
-- Lets you search by title or author, swipe right to mark Read or Unread, and swipe left to remove.
-- Groups finished books in a **Read** section at the bottom.
-- Stores your library in a local Room database with automatic migration from older JSON libraries.
-- Reads title, author, cover art, length, and embedded chapters directly from your device without storing audio files.
-- Supports manual book entry with Open Library cover lookup.
-
-#### Spoiler-Safe Chapter Summaries
-
-- Shows a horizontal chapter pager with a bookmark stepper and quick-jump menu.
-- Locks chapter titles, events, and summaries past your current chapter until you tap the lock icon.
-- Generates chapter summaries with OpenRouter (`Bullets`, `Companion`, and `Custom` prompt styles).
-- Protects existing summaries when an AI refresh returns an empty or cut-off response.
-- Opens a full-screen **Edit Summary** dialog with **Copy Prompt**, one-tap **Paste**, **Clear** with **Undo**, and a live chapter count.
-- Cleans up stray Markdown bold markers, intro chatter, and code fences automatically.
-- Calculates listening speeds from `1.0×` to `2.5×` (`0.05×` steps) with live book and chapter lengths, plus per-book overrides.
-
-#### Lossless Chapter Injector
-
-- Runs as a standalone tool from the Library top bar or from a book without chapters.
-- Detects silence pauses locally (defaults: `-20 dB`, `2 s` minimum silence).
-- Lets you toggle, nudge, add, and rename chapter markers before export.
-- Exports chapters losslessly with `-c copy` (no re-encoding) while keeping source metadata tags and exact final chapter length.
-- Falls back to `-map 0:a` automatically when embedded cover art blocks muxing.
-- Deletes all staged temporary audio files on export, exit, start, and close.
-
-#### Design, Backups & Updates
-
-- Supports System, Light, and Dark Material 3 themes.
-- Offers five accent presets, Android 12+ Dynamic Color, and scoped cover-art tinting.
-- Exports and imports your saved library as a JSON backup file.
-- Checks GitHub Releases for app updates right inside **Settings** (stable and optional beta channels).
+- **Spoiler-safe chapter summaries:** Swipe through chapter recaps that stay locked past your current bookmark until you unlock them.
+- **AI and manual recaps:** Generate summaries with OpenRouter (`Bullets`, `Companion`, or `Custom`), or copy a prompt, paste, and undo in the full-screen editor.
+- **Listening speed calculator:** Set a global or per-book speed (`1.0×`–`2.5×`) to see real book and chapter lengths.
+- **Lossless chapter injector:** Find silence pauses and add missing chapters to `.mp3` and `.m4b` files without re-encoding or storing your audio.
+- **Clean Material 3 library:** Search by title or author, swipe to mark books Read or remove them, and enjoy cover-tinted themes.
+- **Backups and in-app updates:** Export or restore your library as JSON and check for updates inside Settings.
 
 ### In Progress (Up Next — Phase 1)
 
-- Built-in local audiobook player (`MP3`, `M4B`, `M4A`, `OGG`, `OPUS`) with background, lock-screen, and Bluetooth controls.
-- Playback-synced spoiler-safe summaries with a per-book unlink toggle and listening history.
-- Playable vs. Summary-only book states with easy file relinking when a file moves.
+- Built-in local audiobook player (`MP3`, `M4B`, `M4A`, `OGG`, `OPUS`) with lock-screen and Bluetooth controls.
+- Automatic summary unlocking as you listen, with a per-book unlink toggle.
+- Easy file relinking when an audiobook moves, without losing your summaries.
 - Audio-guided flag review inside the Chapter Injector.
-
-### Planned for Later
-
-- **Phase 2 — Hardcover Sync:** Personal Access Token setup, book and edition linking, percentage-based progress sync, remote-first conflict checks (safe alongside KOReader), and an offline retry queue.
-- **Phase 3 — Folder Scanning & Multi-File MP3 Books:** Persistent folder scanning, natural-sorted multi-file MP3 playback, and safe fallback to Summary-only if files move.
-- **Phase 4 — Android Auto:** Car playback and book-only browsing with spoiler-safe chapter labels and a current-chapter progress bar.
 
 ## Implementation Timeline
 
