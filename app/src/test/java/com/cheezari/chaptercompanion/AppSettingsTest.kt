@@ -163,4 +163,13 @@ class AppSettingsTest {
         assertTrue(withoutAuthor.contains(""""Dune" for my audiobook companion app."""))
         assertTrue(!withoutAuthor.contains(""""Dune" by """))
     }
+
+    @Test
+    fun resolveMigratedSecretPrefersNewStoreAndFlagsLegacyCleanup() {
+        assertEquals(Pair("new-key", true), resolveMigratedSecret("new-key", "old-key"))
+        assertEquals(Pair("old-key", true), resolveMigratedSecret("", "old-key"))
+        assertEquals(Pair("old-key", true), resolveMigratedSecret(null, "old-key"))
+        assertEquals(Pair("new-key", false), resolveMigratedSecret("new-key", null))
+        assertEquals(Pair("", false), resolveMigratedSecret(null, null))
+    }
 }

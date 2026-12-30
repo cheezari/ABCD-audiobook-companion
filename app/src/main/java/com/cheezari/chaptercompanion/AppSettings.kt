@@ -163,8 +163,30 @@ data class AppPreferencesState(
     val betaUpdatesEnabled: Boolean = false
 )
 
+const val APP_PREFS_NAME = "abcd_prefs"
+// mirror: backup_rules.xml and data_extraction_rules.xml exclude abcd_secrets.xml from backups.
+const val SECRETS_PREFS_NAME = "abcd_secrets"
+private const val KEY_OPENROUTER_API_KEY = "openrouter_api_key"
+
+internal fun resolveMigratedSecret(secretValue: String?, legacyValue: String?): Pair<String, Boolean> {
+    val resolved = secretValue?.trim().orEmpty().ifEmpty { legacyValue?.trim().orEmpty() }
+    return resolved to (legacyValue != null)
+}
+
 fun loadAppPreferences(context: Context): AppPreferencesState {
-    val prefs = context.getSharedPreferences("abcd_prefs", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    val secretPrefs = context.getSharedPreferences(SECRETS_PREFS_NAME, Context.MODE_PRIVATE)
+    val (openRouterApiKey, shouldRemoveLegacy) = resolveMigratedSecret(
+        secretValue = secretPrefs.getString(KEY_OPENROUTER_API_KEY, null),
+        legacyValue = prefs.getString(KEY_OPENROUTER_API_KEY, null)
+    )
+    if (shouldRemoveLegacy) {
+        if (openRouterApiKey.isNotBlank()) {
+            secretPrefs.edit().putString(KEY_OPENROUTER_API_KEY, openRouterApiKey).apply()
+        }
+        prefs.edit().remove(KEY_OPENROUTER_API_KEY).apply()
+    }
+
     val themeName = prefs.getString("theme_mode", ThemeModeOption.SYSTEM.name)
     val themeMode = runCatching { ThemeModeOption.valueOf(themeName ?: "") }
         .getOrDefault(ThemeModeOption.SYSTEM)
@@ -178,7 +200,7 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         .getOrDefault(SummaryPromptStyle.BULLETS)
 
     return AppPreferencesState(
-        openRouterApiKey = prefs.getString("openrouter_api_key", "") ?: "",
+        openRouterApiKey = openRouterApiKey,
         useFreeApisOnly = prefs.getBoolean("use_free_apis_only", true),
         summaryPromptStyle = summaryPromptStyle,
         customSummaryPrompt = prefs.getString("custom_summary_prompt", "") ?: "",
@@ -196,9 +218,14 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
 }
 
 fun saveAppPreferences(context: Context, state: AppPreferencesState) {
-    val prefs = context.getSharedPreferences("abcd_prefs", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    val secretPrefs = context.getSharedPreferences(SECRETS_PREFS_NAME, Context.MODE_PRIVATE)
+    val trimmedKey = state.openRouterApiKey.trim()
+    secretPrefs.edit().apply {
+        if (trimmedKey.isEmpty()) remove(KEY_OPENROUTER_API_KEY) else putString(KEY_OPENROUTER_API_KEY, trimmedKey)
+    }.apply()
     prefs.edit()
-        .putString("openrouter_api_key", state.openRouterApiKey.trim())
+        .remove(KEY_OPENROUTER_API_KEY)
         .putBoolean("use_free_apis_only", state.useFreeApisOnly)
         .putString("summary_prompt_style", state.summaryPromptStyle.name)
         .putString("custom_summary_prompt", state.customSummaryPrompt.trim())
