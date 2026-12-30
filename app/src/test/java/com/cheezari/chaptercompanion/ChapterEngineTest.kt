@@ -2,6 +2,7 @@ package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChapterEngineTest {
@@ -107,5 +108,58 @@ class ChapterEngineTest {
     @Test
     fun escapeFfmetadataValueEscapesSpecialCharactersAndStripsNewlines() {
         assertEquals("A\\=B\\;C\\#D\\\\E F", escapeFfmetadataValue("A=B;C#D\\E\nF"))
+    }
+
+    @Test
+    fun buildChapterFfmetadataEndsLastChapterAtTotalDuration() {
+        val chapters = listOf(
+            FinalChapter(startSeconds = 0.0, title = "Chapter 1"),
+            FinalChapter(startSeconds = 120.5, title = "Chapter 2")
+        )
+        val meta = buildChapterFfmetadata(chapters, totalDurationSeconds = 300.25)
+        assertTrue(meta.contains("START=0\nEND=120500"))
+        assertTrue(meta.contains("START=120500\nEND=300250"))
+        assertTrue(!meta.contains("86400000"))
+
+        val fallbackMeta = buildChapterFfmetadata(chapters, totalDurationSeconds = null)
+        assertTrue(fallbackMeta.contains("START=120500\nEND=180500"))
+
+        val clampedMeta = buildChapterFfmetadata(chapters, totalDurationSeconds = 100.0)
+        assertTrue(clampedMeta.contains("START=120500\nEND=121500"))
+    }
+
+    @Test
+    fun buildInjectChapterFfmpegArgsPreservesSourceMetadataAndChapters() {
+        val args = buildInjectChapterFfmpegArgs(
+            inputPath = "/tmp/in.mp3",
+            metadataPath = "/tmp/meta.txt",
+            outputPath = "/tmp/out.mp3",
+            extension = "mp3",
+            bookTitle = "Dune",
+            bookAuthor = "Frank Herbert",
+            stripVideo = false
+        )
+        val mapMetaIdx = args.indexOf("-map_metadata")
+        assertEquals("0", args[mapMetaIdx + 1])
+        val mapChapIdx = args.indexOf("-map_chapters")
+        assertEquals("1", args[mapChapIdx + 1])
+        assertTrue(args.contains("title=Dune"))
+        assertTrue(args.contains("artist=Frank Herbert"))
+        assertTrue(args.contains("-id3v2_version"))
+        assertTrue(!args.contains("-map"))
+
+        val m4bStripped = buildInjectChapterFfmpegArgs(
+            inputPath = "/tmp/in.m4b",
+            metadataPath = "/tmp/meta.txt",
+            outputPath = "/tmp/out.m4b",
+            extension = ".M4B",
+            bookTitle = " ",
+            bookAuthor = "",
+            stripVideo = true
+        )
+        val mapIdx = m4bStripped.indexOf("-map")
+        assertEquals("0:a", m4bStripped[mapIdx + 1])
+        assertTrue(!m4bStripped.contains("-metadata"))
+        assertTrue(!m4bStripped.contains("-id3v2_version"))
     }
 }

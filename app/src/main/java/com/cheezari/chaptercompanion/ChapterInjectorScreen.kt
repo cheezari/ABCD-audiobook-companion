@@ -194,7 +194,8 @@ fun ChapterInjectorScreen(
                     extension = sourceExtension,
                     bookTitle = bookTitle.trim(),
                     bookAuthor = bookAuthor.trim(),
-                    chapters = previewChapters
+                    chapters = previewChapters,
+                    totalDurationSeconds = totalDurationSeconds
                 )
                 onFfmpegLog(log)
                 onExportReady(
