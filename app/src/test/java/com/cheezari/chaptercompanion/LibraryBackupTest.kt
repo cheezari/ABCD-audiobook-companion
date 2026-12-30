@@ -126,6 +126,61 @@ class LibraryBackupTest {
     }
 
     @Test
+    fun mergeImportedBooksReconcilesAudioStateWithLocalFiles() {
+        val existingLinked = SavedBookRecord(
+            id = "linked",
+            title = "Dune",
+            author = "Frank Herbert",
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = "content://local/dune.m4b",
+            updatedAtMillis = 1000L
+        )
+        val existingUnlinked = SavedBookRecord(
+            id = "unlinked",
+            title = "Foundation",
+            author = "Isaac Asimov",
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = null,
+            updatedAtMillis = 1000L
+        )
+        val incomingOlderLinked = existingLinked.copy(
+            title = "Dune (Restored)",
+            audioState = AUDIO_STATE_SUMMARY_ONLY,
+            audioFileUri = null,
+            updatedAtMillis = 2000L
+        )
+        val incomingClaimingPlayable = existingUnlinked.copy(
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = null,
+            updatedAtMillis = 2000L
+        )
+        val incomingNewPlayable = SavedBookRecord(
+            id = "new-book",
+            title = "Hyperion",
+            author = "Dan Simmons",
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = "content://other-device/hyperion.m4b",
+            updatedAtMillis = 3000L
+        )
+
+        val result = mergeImportedBooks(
+            existing = listOf(existingLinked, existingUnlinked),
+            imported = listOf(incomingOlderLinked, incomingClaimingPlayable, incomingNewPlayable)
+        )
+        val byId = result.mergedBooks.associateBy { it.id }
+
+        assertEquals(AUDIO_STATE_PLAYABLE, byId.getValue("linked").audioState)
+        assertEquals("content://local/dune.m4b", byId.getValue("linked").audioFileUri)
+        assertEquals("Dune (Restored)", byId.getValue("linked").title)
+
+        assertEquals(AUDIO_STATE_SUMMARY_ONLY, byId.getValue("unlinked").audioState)
+        assertEquals(null, byId.getValue("unlinked").audioFileUri)
+
+        assertEquals(AUDIO_STATE_SUMMARY_ONLY, byId.getValue("new-book").audioState)
+        assertEquals(null, byId.getValue("new-book").audioFileUri)
+    }
+
+    @Test
     fun formatBackupSummaryMessagesCoverSingularPluralAndMixed() {
         assertEquals("Exported 1 book to backup.", formatLibraryExportSummary(1))
         assertEquals("Exported 4 books to backup.", formatLibraryExportSummary(4))

@@ -219,10 +219,24 @@ fun mergeImportedBooks(
         val existingBook = mergedMap[incoming.id]
         if (existingBook != null) {
             val coverPath = incoming.coverFilePath.ifBlank { existingBook.coverFilePath }
-            mergedMap[incoming.id] = incoming.copy(coverFilePath = coverPath)
+            // guard: keep audioState aligned with local book_files rows because backups omit SAF URIs
+            val hasLocalAudioFile = !existingBook.audioFileUri.isNullOrBlank()
+            val reconciledAudioState = if (hasLocalAudioFile) {
+                AUDIO_STATE_PLAYABLE
+            } else {
+                AUDIO_STATE_SUMMARY_ONLY
+            }
+            mergedMap[incoming.id] = incoming.copy(
+                coverFilePath = coverPath,
+                audioState = reconciledAudioState,
+                audioFileUri = existingBook.audioFileUri
+            )
             updatedCount += 1
         } else {
-            mergedMap[incoming.id] = incoming
+            mergedMap[incoming.id] = incoming.copy(
+                audioState = AUDIO_STATE_SUMMARY_ONLY,
+                audioFileUri = null
+            )
             addedCount += 1
         }
     }

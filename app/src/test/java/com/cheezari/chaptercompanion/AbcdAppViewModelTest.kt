@@ -252,6 +252,45 @@ class AbcdAppViewModelTest {
     }
 
     @Test
+    fun mergeEditOntoFreshPlaybackColumnsPreservesRoomProgress() {
+        val edited = SavedBookRecord(
+            id = "b1",
+            title = "New Title",
+            author = "New Author",
+            savedSummaryText = "Updated summary",
+            listeningSpeedOverride = 1.5f,
+            currentPositionMs = 10_000L,
+            lastListenedChapter = 1,
+            highestUnlockedChapter = 1,
+            syncSummariesWithPlayback = true,
+            audioState = AUDIO_STATE_SUMMARY_ONLY,
+            audioFileUri = null
+        )
+        val freshFromDb = edited.copy(
+            title = "Old Title",
+            currentPositionMs = 95_000L,
+            lastListenedChapter = 4,
+            highestUnlockedChapter = 5,
+            syncSummariesWithPlayback = false,
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = "content://local/book.m4b"
+        )
+
+        val merged = mergeEditOntoFreshPlaybackColumns(edited = edited, freshFromDb = freshFromDb)
+
+        assertEquals("New Title", merged.title)
+        assertEquals("New Author", merged.author)
+        assertEquals("Updated summary", merged.savedSummaryText)
+        assertEquals(1.5f, merged.listeningSpeedOverride)
+        assertEquals(95_000L, merged.currentPositionMs)
+        assertEquals(4, merged.lastListenedChapter)
+        assertEquals(5, merged.highestUnlockedChapter)
+        assertFalse(merged.syncSummariesWithPlayback)
+        assertEquals(AUDIO_STATE_PLAYABLE, merged.audioState)
+        assertEquals("content://local/book.m4b", merged.audioFileUri)
+    }
+
+    @Test
     fun resolveLibraryAudioStatusLabelDistinguishesPlayableMissingAndSummaryOnly() {
         val playable = SavedBookRecord(
             id = "p1",

@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -225,10 +226,19 @@ fun clearEphemeralInjectorCache(context: Context) {
     }
 }
 
+// guard: include a unique token so swapping to a different file with the same name resets Compose state
+internal fun buildStagedInputFileName(fileName: String, token: String): String {
+    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val safeToken = token.replace(Regex("[^A-Za-z0-9_-]"), "").ifBlank { "stage" }
+    return "input_${safeToken}_$safeName"
+}
+
 suspend fun copyUriToCache(context: Context, uri: Uri, fileName: String): File =
     withContext(Dispatchers.IO) {
-        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val outFile = File(ephemeralInjectorDir(context), "input_$safeName")
+        val outFile = File(
+            ephemeralInjectorDir(context),
+            buildStagedInputFileName(fileName, UUID.randomUUID().toString())
+        )
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(outFile).use { output ->
                 input.copyTo(output)

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -267,6 +268,21 @@ internal fun applyAttachExportedChapters(
     )
 }
 
+internal fun mergeEditOntoFreshPlaybackColumns(
+    edited: SavedBookRecord,
+    freshFromDb: SavedBookRecord
+): SavedBookRecord {
+    // guard: keep concurrent PlaybackService columns when saving non-playback edits
+    return edited.copy(
+        currentPositionMs = freshFromDb.currentPositionMs,
+        lastListenedChapter = freshFromDb.lastListenedChapter,
+        highestUnlockedChapter = freshFromDb.highestUnlockedChapter,
+        syncSummariesWithPlayback = freshFromDb.syncSummariesWithPlayback,
+        audioState = freshFromDb.audioState,
+        audioFileUri = freshFromDb.audioFileUri
+    )
+}
+
 internal fun resolveRestoredScreen(
     screen: AppScreen,
     loadedBooks: List<SavedBookRecord>
@@ -387,6 +403,11 @@ class AbcdAppViewModel(
             } finally {
                 initializationDone.complete(Unit)
             }
+            launch {
+                // order: wait for service sync so restoration never clobbers a live playing book
+                playbackController.isConnected.first { it }
+                ensureRestoredPlayerLoaded()
+            }
             // order: observe Room only after startup migration completes so legacy rows never flicker before migration
             repository.observeAllBooks()
                 .distinctUntilChanged()
@@ -431,6 +452,28 @@ class AbcdAppViewModel(
         }
         refreshListeningHistory(bookId)
         setScreen(AppScreen.Player(bookId))
+    }
+
+    private fun ensureRestoredPlayerLoaded() {
+        val playerScreen = _uiState.value.currentScreen as? AppScreen.Player ?: return
+        val book = _uiState.value.savedBooks.firstOrNull { it.id == playerScreen.bookId } ?: return
+        val playbackSnapshot = playbackController.state.value
+        if (book.audioState != AUDIO_STATE_PLAYABLE ||
+            playbackSnapshot.activeBookId == book.id ||
+            playbackSnapshot.missingAudioBookId == book.id
+        ) {
+            return
+        }
+        val effectiveSpeed = resolveEffectiveSpeed(
+            book.listeningSpeedOverride,
+            _uiState.value.appSettings.defaultListeningSpeed
+        )
+        playbackController.loadAndPlay(
+            book = book,
+            startPositionMs = book.currentPositionMs,
+            speed = effectiveSpeed,
+            autoPlay = false
+        )
     }
 
     fun refreshListeningHistory(bookId: String) {
@@ -588,7 +631,8 @@ class AbcdAppViewModel(
                 val uriString = uri.toString()
                 var linked = false
                 bookMutationMutex.withLock {
-                    val existing = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
+                    // order: read latest Room row so concurrent PlaybackService progress is preserved
+                    val existing = repository.loadAllBooks().firstOrNull { it.id == bookId }
                         ?: return@withLock
                     val durationSeconds = meta.totalDurationSeconds ?: existing.totalDurationSeconds
                     val durationMs = durationSeconds
@@ -612,9 +656,8 @@ class AbcdAppViewModel(
                         },
                         updatedAtMillis = nowMs
                     )
-                    repository.upsertBook(metadataUpdated)
-                    repository.linkBookAudioFile(
-                        bookId = bookId,
+                    repository.upsertBookAndLinkAudioFile(
+                        record = metadataUpdated,
                         uri = uriString,
                         durationMs = durationMs,
                         updatedAtMillis = nowMs
@@ -1113,7 +1156,16 @@ class AbcdAppViewModel(
                 initializationDone.await()
                 val appContext = getApplication<Application>()
                 val destUri = Uri.parse(request.uriString)
+                val wasActive = playbackController.state.value.activeBookId == request.bookId
+                if (wasActive) {
+                    // order: pause before reading Room so PlaybackService flushes the latest position
+                    playbackController.pause()
+                }
                 val meta = probeAudioBookMetadata(appContext, destUri)
+                if (wasActive) {
+                    // order: wait briefly so PlaybackService finishes writing the pause position to Room
+                    delay(250L)
+                }
                 val nowMs = System.currentTimeMillis()
                 var attached = false
                 bookMutationMutex.withLock {
@@ -1295,11 +1347,14 @@ class AbcdAppViewModel(
                 if (imported.isEmpty()) {
                     emitSnackbar("Backup file contains no books.")
                 } else {
-                    val result = mergeImportedBooks(_uiState.value.savedBooks, imported)
-                    _uiState.update { it.copy(savedBooks = result.mergedBooks) }
-                    bookMutationMutex.withLock {
-                        repository.replaceAllBooks(result.mergedBooks)
+                    val result = bookMutationMutex.withLock {
+                        // order: read latest Room rows so audioState and progress match local book_files
+                        val currentBooks = repository.loadAllBooks()
+                        val merged = mergeImportedBooks(currentBooks, imported)
+                        repository.replaceAllBooks(merged.mergedBooks)
+                        merged
                     }
+                    _uiState.update { it.copy(savedBooks = result.mergedBooks) }
                     emitSnackbar(formatLibraryImportSummary(result))
                 }
             } catch (ce: CancellationException) {
@@ -1456,26 +1511,35 @@ class AbcdAppViewModel(
         bumpTimestamp: Boolean = true,
         transform: (SavedBookRecord) -> SavedBookRecord
     ) {
-        var updatedRecord: SavedBookRecord? = null
+        val editTimestamp = System.currentTimeMillis()
+        var existsInState = false
         _uiState.update { state ->
-            updatedRecord = null
             val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            existsInState = true
             val transformed = transform(existing)
             val updated = if (bumpTimestamp) {
-                transformed.copy(updatedAtMillis = System.currentTimeMillis())
+                transformed.copy(updatedAtMillis = editTimestamp)
             } else {
                 transformed
             }
-            updatedRecord = updated
             val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
                 .sortedByDescending { it.updatedAtMillis }
             state.copy(savedBooks = sorted)
         }
-        val toPersist = updatedRecord ?: return
+        if (!existsInState) return
         viewModelScope.launch {
             initializationDone.await()
             bookMutationMutex.withLock {
-                repository.upsertBook(toPersist)
+                // order: read latest Room row so non-playback edits never revert concurrent progress
+                val fresh = repository.loadAllBooks().firstOrNull { it.id == bookId } ?: return@withLock
+                val transformed = transform(fresh)
+                val edited = if (bumpTimestamp) {
+                    transformed.copy(updatedAtMillis = editTimestamp)
+                } else {
+                    transformed
+                }
+                val merged = mergeEditOntoFreshPlaybackColumns(edited = edited, freshFromDb = fresh)
+                repository.upsertBook(merged)
             }
         }
     }

@@ -54,6 +54,8 @@ class PlaybackController(context: Context) {
     private val appContext: Context = context.applicationContext ?: context
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+    private val _isConnected = MutableStateFlow(false)
+    val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private var controllerScope: CoroutineScope? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -63,7 +65,7 @@ class PlaybackController(context: Context) {
     private var pendingSettings: AppPreferencesState? = null
     private var pendingLoad: PendingLoadRequest? = null
     private var pendingClearBookId: String? = null
-    private var pendingSummarySync: PendingSummarySync? = null
+    private val pendingSummarySyncUpdates = LinkedHashMap<String, PendingSummarySync>()
 
     private val controllerListener = object : MediaController.Listener {
         override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
@@ -77,6 +79,7 @@ class PlaybackController(context: Context) {
             } catch (_: Throwable) {
             }
             mediaController = null
+            _isConnected.value = false
             // guard: clear controllerFuture so a later connect() can rebind after service teardown
             controllerFuture = null
             _state.update { it.copy(isPlaying = false, isBuffering = false) }
@@ -156,6 +159,7 @@ class PlaybackController(context: Context) {
                     controller.addListener(playerListener)
                     syncFromController(controller)
                     flushPendingCommands(controller)
+                    _isConnected.value = true
                 },
                 executor
             )
@@ -168,7 +172,8 @@ class PlaybackController(context: Context) {
         stopPositionPolling()
         pendingLoad = null
         pendingClearBookId = null
-        pendingSummarySync = null
+        pendingSummarySyncUpdates.clear()
+        _isConnected.value = false
         val controller = mediaController
         mediaController = null
         try {
@@ -215,9 +220,6 @@ class PlaybackController(context: Context) {
         if (pendingClearBookId == book.id) {
             pendingClearBookId = null
         }
-        if (pendingSummarySync?.bookId != book.id) {
-            pendingSummarySync = null
-        }
         val controller = mediaController
         if (controller == null) {
             pendingLoad = request
@@ -229,13 +231,21 @@ class PlaybackController(context: Context) {
 
     fun togglePlayPause() {
         val controller = mediaController ?: return
-        if (controller.isPlaying || controller.playWhenReady) {
-            controller.pause()
-        } else {
-            if (controller.playbackState == Player.STATE_IDLE && controller.currentMediaItem != null) {
-                controller.prepare()
+        when {
+            // order: check STATE_ENDED first because ExoPlayer keeps playWhenReady true at end of track
+            controller.playbackState == Player.STATE_ENDED -> {
+                controller.seekTo(0L)
+                controller.play()
             }
-            controller.play()
+            controller.isPlaying || controller.playWhenReady -> {
+                controller.pause()
+            }
+            else -> {
+                if (controller.playbackState == Player.STATE_IDLE && controller.currentMediaItem != null) {
+                    controller.prepare()
+                }
+                controller.play()
+            }
         }
     }
 
@@ -247,9 +257,7 @@ class PlaybackController(context: Context) {
         if (pendingLoad?.bookId == bookId) {
             pendingLoad = null
         }
-        if (pendingSummarySync?.bookId == bookId) {
-            pendingSummarySync = null
-        }
+        pendingSummarySyncUpdates.remove(bookId)
         if (_state.value.activeBookId == bookId) {
             stopPositionPolling()
             _state.update {
@@ -303,15 +311,14 @@ class PlaybackController(context: Context) {
         if (syncSummariesWithPlayback == null && highestUnlockedChapter == null) return
         val controller = mediaController
         if (controller == null) {
-            if (pendingLoad?.bookId == bookId) {
-                val current = pendingSummarySync?.takeIf { it.bookId == bookId }
-                pendingSummarySync = PendingSummarySync(
-                    bookId = bookId,
-                    syncSummariesWithPlayback = syncSummariesWithPlayback ?: current?.syncSummariesWithPlayback,
-                    highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
-                        ?: current?.highestUnlockedChapter
-                )
-            }
+            // guard: retain updates by bookId even with no pending load so reconnecting flushes them
+            val current = pendingSummarySyncUpdates[bookId]
+            pendingSummarySyncUpdates[bookId] = PendingSummarySync(
+                bookId = bookId,
+                syncSummariesWithPlayback = syncSummariesWithPlayback ?: current?.syncSummariesWithPlayback,
+                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
+                    ?: current?.highestUnlockedChapter
+            )
             return
         }
         sendSummarySyncCommand(
@@ -340,14 +347,14 @@ class PlaybackController(context: Context) {
         }
         val load = pendingLoad
         pendingLoad = null
-        val summarySync = pendingSummarySync
-        pendingSummarySync = null
+        val summaryUpdates = pendingSummarySyncUpdates.values.toList()
+        pendingSummarySyncUpdates.clear()
         if (load != null) {
             sendLoadBookCommand(controller, load)
-            if (summarySync?.bookId == load.bookId) {
-                // order: apply queued summary-sync edits after the pending book load command
-                sendSummarySyncCommand(controller, summarySync)
-            }
+        }
+        summaryUpdates.forEach { update ->
+            // order: apply queued summary-sync edits after any pending book load command
+            sendSummarySyncCommand(controller, update)
         }
     }
 

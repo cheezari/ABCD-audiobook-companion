@@ -452,6 +452,7 @@ fun PlayerScreen(
                                     .coerceIn(0L, totalDurationMs)
                             },
                             onValueChangeFinished = {
+                                if (!isDragging) return@Slider
                                 val target = dragPositionMs
                                 isDragging = false
                                 onSeekTo(target, ListeningTriggerSource.UI)

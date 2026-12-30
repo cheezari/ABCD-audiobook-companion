@@ -178,6 +178,8 @@ fun ChapterDecoderApp(
         uiState.savedBooks.firstOrNull { it.id == id }
     }
     val showMiniPlayer = activePlaybackBook != null &&
+        activePlaybackBook.audioState == AUDIO_STATE_PLAYABLE &&
+        playbackState.missingAudioBookId != activePlaybackBook.id &&
         (uiState.currentScreen is AppScreen.Library || uiState.currentScreen is AppScreen.Book)
 
     Column(modifier = Modifier.fillMaxSize()) {

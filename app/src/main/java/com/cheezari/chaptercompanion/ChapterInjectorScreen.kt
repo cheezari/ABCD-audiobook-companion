@@ -1,5 +1,6 @@
 package com.cheezari.chaptercompanion
 
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -87,7 +88,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -165,10 +170,7 @@ fun ChapterInjectorScreen(
         if (file == null) {
             null
         } else {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-                prepare()
-            }
+            buildPreviewPlayer(context, file)
         }
     }
     var isPreviewPlaying by remember(previewPlayer) { mutableStateOf(false) }
@@ -1359,6 +1361,7 @@ private fun FlagProgressBar(
                 scrubMs = value
             },
             onValueChangeFinished = {
+                if (!isScrubbing) return@Slider
                 isScrubbing = false
                 onSeekTo(scrubMs.roundToLong())
             },
@@ -1367,6 +1370,20 @@ private fun FlagProgressBar(
             modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun buildPreviewPlayer(context: Context, file: File): ExoPlayer {
+    // format: enable index seeking so jumps to silence flags on VBR MP3 files hit exact timestamps
+    val extractorsFactory = DefaultExtractorsFactory()
+        .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
+        .build()
+        .apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            prepare()
+        }
 }
 
 private data class Quad<A, B, C, D>(

@@ -1,6 +1,7 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -161,5 +162,16 @@ class ChapterEngineTest {
         assertEquals("0:a", m4bStripped[mapIdx + 1])
         assertTrue(!m4bStripped.contains("-metadata"))
         assertTrue(!m4bStripped.contains("-id3v2_version"))
+    }
+
+    @Test
+    fun buildStagedInputFileNameUsesUniqueTokenForSameDisplayName() {
+        val first = buildStagedInputFileName("my book.mp3", "tok-1")
+        val second = buildStagedInputFileName("my book.mp3", "tok-2")
+
+        assertNotEquals(first, second)
+        assertTrue(first.endsWith("_my_book.mp3"))
+        assertTrue(second.endsWith("_my_book.mp3"))
+        assertEquals("input_stage_book.m4b", buildStagedInputFileName("book.m4b", "///"))
     }
 }

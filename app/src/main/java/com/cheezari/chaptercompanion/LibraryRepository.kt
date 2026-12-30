@@ -118,7 +118,14 @@ class LibraryRepository(
             idsToDelete.chunked(SQLITE_DELETE_CHUNK_SIZE).forEach { chunk ->
                 dao.deleteBooksByIds(chunk)
             }
-            upsertBookRecords(dedupedBooks)
+            // guard: recheck book_files inside the transaction so concurrent audio-missing writes keep the invariant
+            val reconciled = dedupedBooks.map { record ->
+                val hasLocalFile = dao.getFilesForBook(record.id).isNotEmpty()
+                record.copy(
+                    audioState = if (hasLocalFile) AUDIO_STATE_PLAYABLE else AUDIO_STATE_SUMMARY_ONLY
+                )
+            }
+            upsertBookRecords(reconciled)
         }
     }
 

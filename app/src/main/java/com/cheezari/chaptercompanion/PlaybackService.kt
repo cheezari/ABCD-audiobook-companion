@@ -207,7 +207,8 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
             val baseCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-            val commands = if (isTrustedInternalController(controller)) {
+            val isTrusted = isTrustedInternalController(controller)
+            val commands = if (isTrusted) {
                 baseCommands.buildUpon()
                     .add(SessionCommand(CMD_LOAD_BOOK, Bundle.EMPTY))
                     .add(SessionCommand(CMD_APPLY_SETTINGS, Bundle.EMPTY))
@@ -219,8 +220,19 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 baseCommands
             }
+            val playerCommands = if (isTrusted) {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            } else {
+                // guard: strip media-item mutations from untrusted callers while keeping transport controls open
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                    .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                    .remove(Player.COMMAND_SET_PLAYLIST_METADATA)
+                    .build()
+            }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
+                .setAvailablePlayerCommands(playerCommands)
                 .build()
         }
 
@@ -322,6 +334,10 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
+            // guard: reject media-item injection from untrusted controllers on this exported service
+            if (!isTrustedInternalController(controller)) {
+                return Futures.immediateFuture(mutableListOf())
+            }
             val needsResolution = mediaItems.any { it.localConfiguration == null }
             if (!needsResolution) {
                 return Futures.immediateFuture(mediaItems)
@@ -403,12 +419,13 @@ class PlaybackService : MediaLibraryService() {
         }
         serviceScope.cancel()
         releaseLoudnessEnhancer()
+        // order: release mediaLibrarySession before exoPlayer so callbacks never touch a released player
+        mediaLibrarySession?.release()
+        mediaLibrarySession = null
         if (::exoPlayer.isInitialized) {
             exoPlayer.removeListener(playerListener)
             exoPlayer.release()
         }
-        mediaLibrarySession?.release()
-        mediaLibrarySession = null
         super.onDestroy()
     }
 
