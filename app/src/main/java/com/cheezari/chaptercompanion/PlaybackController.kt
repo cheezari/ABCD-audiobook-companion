@@ -350,6 +350,14 @@ class PlaybackController(context: Context) {
         val summaryUpdates = pendingSummarySyncUpdates.values.toList()
         pendingSummarySyncUpdates.clear()
         if (load != null) {
+            // order: restore activeBookId before marking connected so restored screens do not send a paused duplicate load
+            _state.update {
+                it.copy(
+                    activeBookId = load.bookId,
+                    errorMessage = null,
+                    missingAudioBookId = null
+                )
+            }
             sendLoadBookCommand(controller, load)
         }
         summaryUpdates.forEach { update ->
