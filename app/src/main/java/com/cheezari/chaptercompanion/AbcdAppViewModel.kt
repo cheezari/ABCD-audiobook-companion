@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,7 @@ import java.util.UUID
 sealed interface AppScreen {
     data object Library : AppScreen
     data class Book(val bookId: String) : AppScreen
+    data class Player(val bookId: String) : AppScreen
     data class ChapterInjector(val targetBookId: String?) : AppScreen
     data object Settings : AppScreen
 }
@@ -83,6 +85,7 @@ data class AbcdUiState(
     val currentScreen: AppScreen,
     val appSettings: AppPreferencesState,
     val savedBooks: List<SavedBookRecord> = emptyList(),
+    val listeningHistory: List<ListeningEventEntity> = emptyList(),
     val hasLoadedBooks: Boolean = false,
     val cacheSizeLabel: String = "0.0 MB",
     val lastFfmpegLog: String = "",
@@ -112,6 +115,7 @@ internal const val STATE_INJECTOR_TOTAL_DURATION = "injector_total_duration"
 
 private const val SCREEN_TYPE_LIBRARY = "library"
 private const val SCREEN_TYPE_BOOK = "book"
+private const val SCREEN_TYPE_PLAYER = "player"
 private const val SCREEN_TYPE_INJECTOR = "chapter_injector"
 private const val SCREEN_TYPE_SETTINGS = "settings"
 
@@ -130,6 +134,7 @@ internal fun encodeAppScreen(screen: AppScreen): EncodedAppScreen {
     return when (screen) {
         AppScreen.Library -> EncodedAppScreen(SCREEN_TYPE_LIBRARY, null)
         is AppScreen.Book -> EncodedAppScreen(SCREEN_TYPE_BOOK, screen.bookId)
+        is AppScreen.Player -> EncodedAppScreen(SCREEN_TYPE_PLAYER, screen.bookId)
         is AppScreen.ChapterInjector -> EncodedAppScreen(SCREEN_TYPE_INJECTOR, screen.targetBookId)
         AppScreen.Settings -> EncodedAppScreen(SCREEN_TYPE_SETTINGS, null)
     }
@@ -138,6 +143,7 @@ internal fun encodeAppScreen(screen: AppScreen): EncodedAppScreen {
 internal fun decodeAppScreen(screenType: String?, bookId: String?): AppScreen {
     return when (screenType) {
         SCREEN_TYPE_BOOK -> if (!bookId.isNullOrBlank()) AppScreen.Book(bookId) else AppScreen.Library
+        SCREEN_TYPE_PLAYER -> if (!bookId.isNullOrBlank()) AppScreen.Player(bookId) else AppScreen.Library
         SCREEN_TYPE_INJECTOR -> AppScreen.ChapterInjector(bookId?.takeIf { it.isNotBlank() })
         SCREEN_TYPE_SETTINGS -> AppScreen.Settings
         else -> AppScreen.Library
@@ -160,11 +166,12 @@ internal fun resolveRestoredScreen(
     screen: AppScreen,
     loadedBooks: List<SavedBookRecord>
 ): AppScreen {
-    return if (screen is AppScreen.Book && loadedBooks.none { it.id == screen.bookId }) {
-        AppScreen.Library
-    } else {
-        screen
+    val bookId = when (screen) {
+        is AppScreen.Book -> screen.bookId
+        is AppScreen.Player -> screen.bookId
+        else -> return screen
     }
+    return if (loadedBooks.none { it.id == bookId }) AppScreen.Library else screen
 }
 
 internal fun reconcileRestoredInjectorPaths(
@@ -199,6 +206,8 @@ class AbcdAppViewModel(
         context = application,
         database = AbcdDatabase.getInstance(application)
     )
+    private val playbackController = PlaybackController(application)
+    val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     private val bookMutationMutex = Mutex()
     // order: wait for startup migration and initial load before mutations or picker callbacks read savedBooks
     private val initializationDone = CompletableDeferred<Unit>()
@@ -224,6 +233,8 @@ class AbcdAppViewModel(
     val installApkEvents: Flow<File> = _installApkEvents.receiveAsFlow()
 
     init {
+        playbackController.applySettings(_uiState.value.appSettings)
+        playbackController.connect()
         viewModelScope.launch {
             try {
                 val initialInjector = _uiState.value.injector
@@ -275,6 +286,7 @@ class AbcdAppViewModel(
     }
 
     override fun onCleared() {
+        playbackController.release()
         // product: delete staged injector audio when the Activity finishes permanently
         clearEphemeralInjectorCache(getApplication())
         super.onCleared()
@@ -282,6 +294,84 @@ class AbcdAppViewModel(
 
     fun openBook(bookId: String) {
         setScreen(AppScreen.Book(bookId))
+    }
+
+    fun openPlayer(bookId: String) {
+        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
+        if (book != null &&
+            book.audioState == AUDIO_STATE_PLAYABLE &&
+            playbackController.state.value.activeBookId != bookId
+        ) {
+            val effectiveSpeed = resolveEffectiveSpeed(
+                book.listeningSpeedOverride,
+                _uiState.value.appSettings.defaultListeningSpeed
+            )
+            playbackController.loadAndPlay(
+                book = book,
+                startPositionMs = book.currentPositionMs,
+                speed = effectiveSpeed,
+                autoPlay = false
+            )
+        }
+        _uiState.update { state ->
+            state.copy(listeningHistory = state.listeningHistory.filter { it.bookId == bookId })
+        }
+        refreshListeningHistory(bookId)
+        setScreen(AppScreen.Player(bookId))
+    }
+
+    fun refreshListeningHistory(bookId: String) {
+        viewModelScope.launch {
+            initializationDone.await()
+            val events = repository.getListeningEventsForBook(bookId)
+            _uiState.update { state ->
+                val activePlayerBookId = (state.currentScreen as? AppScreen.Player)?.bookId
+                if (activePlayerBookId == null || activePlayerBookId == bookId) {
+                    state.copy(listeningHistory = events)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val currentScreen = _uiState.value.currentScreen
+        val activeBookId = playbackController.state.value.activeBookId
+        if (currentScreen is AppScreen.Player && activeBookId != currentScreen.bookId) {
+            val book = _uiState.value.savedBooks.firstOrNull { it.id == currentScreen.bookId } ?: return
+            if (book.audioState != AUDIO_STATE_PLAYABLE) return
+            val effectiveSpeed = resolveEffectiveSpeed(
+                book.listeningSpeedOverride,
+                _uiState.value.appSettings.defaultListeningSpeed
+            )
+            playbackController.loadAndPlay(
+                book = book,
+                startPositionMs = book.currentPositionMs,
+                speed = effectiveSpeed,
+                autoPlay = true
+            )
+            scheduleHistoryRefresh(book.id)
+            return
+        }
+        playbackController.togglePlayPause()
+        val historyBookId = (currentScreen as? AppScreen.Player)?.bookId ?: activeBookId
+        if (historyBookId != null) {
+            scheduleHistoryRefresh(historyBookId)
+        }
+    }
+
+    fun seekTo(positionMs: Long, trigger: ListeningTriggerSource) {
+        val currentScreen = _uiState.value.currentScreen
+        val activeBookId = playbackController.state.value.activeBookId
+        if (currentScreen is AppScreen.Player && activeBookId != currentScreen.bookId) {
+            return
+        }
+        playbackController.seekTo(positionMs, trigger)
+        val historyBookId = (currentScreen as? AppScreen.Player)?.bookId ?: activeBookId
+        if (historyBookId != null) {
+            scheduleHistoryRefresh(historyBookId)
+        }
     }
 
     fun openSettings() {
@@ -469,13 +559,19 @@ class AbcdAppViewModel(
 
     fun deleteBook(bookId: String) {
         val target = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
-        val shouldLeaveBookScreen = _uiState.value.currentScreen == AppScreen.Book(bookId)
+        val currentScreen = _uiState.value.currentScreen
+        val shouldLeaveBookScreen = currentScreen == AppScreen.Book(bookId) ||
+            currentScreen == AppScreen.Player(bookId)
+        if (playbackController.state.value.activeBookId == bookId) {
+            playbackController.pause()
+        }
         if (shouldLeaveBookScreen) {
             persistScreen(AppScreen.Library)
         }
         _uiState.update { state ->
             state.copy(
                 savedBooks = state.savedBooks.filterNot { it.id == bookId },
+                listeningHistory = state.listeningHistory.filterNot { it.bookId == bookId },
                 currentScreen = if (shouldLeaveBookScreen) AppScreen.Library else state.currentScreen
             )
         }
@@ -538,6 +634,9 @@ class AbcdAppViewModel(
         val defaultSpeed = _uiState.value.appSettings.defaultListeningSpeed
         val override = normalizeBookSpeedOverride(newSpeed, defaultSpeed)
         updateBook(bookId) { it.copy(listeningSpeedOverride = override) }
+        if (playbackController.state.value.activeBookId == bookId) {
+            playbackController.setSpeed(snapListeningSpeed(newSpeed))
+        }
     }
 
     fun handleInjectorFilePicked(uri: Uri) {
@@ -709,6 +808,7 @@ class AbcdAppViewModel(
     fun updateSettings(transform: (AppPreferencesState) -> AppPreferencesState) {
         val current = _uiState.value.appSettings
         val updated = updateAndSavePreferences(getApplication(), current, transform)
+        playbackController.applySettings(updated)
         val channelChanged = updated.betaUpdatesEnabled != current.betaUpdatesEnabled
         _uiState.update { state ->
             state.copy(
@@ -936,6 +1036,14 @@ class AbcdAppViewModel(
         }
         bookMutationMutex.withLock {
             repository.upsertBook(record)
+        }
+    }
+
+    private fun scheduleHistoryRefresh(bookId: String) {
+        viewModelScope.launch {
+            // order: wait briefly so PlaybackService finishes writing the listening event to Room
+            delay(250L)
+            refreshListeningHistory(bookId)
         }
     }
 

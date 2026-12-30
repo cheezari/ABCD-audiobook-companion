@@ -37,6 +37,16 @@ class AbcdAppViewModelTest {
     }
 
     @Test
+    fun encodeAndDecodeAppScreenRoundTripsPlayerTarget() {
+        val playerEncoded = encodeAppScreen(AppScreen.Player("b1"))
+        assertEquals(
+            AppScreen.Player("b1"),
+            decodeAppScreen(playerEncoded.screenType, playerEncoded.bookId)
+        )
+        assertEquals(AppScreen.Library, decodeAppScreen(playerEncoded.screenType, ""))
+    }
+
+    @Test
     fun exitInjectorClearsStagingAndReturnsToLibrary() {
         val transition = exitInjectorTransition()
 
@@ -70,6 +80,14 @@ class AbcdAppViewModelTest {
         assertEquals(
             AppScreen.Library,
             resolveRestoredScreen(AppScreen.Book("missing"), listOf(book))
+        )
+        assertEquals(
+            AppScreen.Player("book-1"),
+            resolveRestoredScreen(AppScreen.Player("book-1"), listOf(book))
+        )
+        assertEquals(
+            AppScreen.Library,
+            resolveRestoredScreen(AppScreen.Player("missing"), listOf(book))
         )
         assertEquals(
             AppScreen.ChapterInjector("book-1"),
@@ -124,5 +142,19 @@ class AbcdAppViewModelTest {
             outputExists = false
         )
         assertEquals("/cache/new_in.m4b", preserved.stagedInputPath)
+    }
+
+    @Test
+    fun resolvePlayerChapterLabelHidesTitlesPastHighestUnlocked() {
+        val chapters = listOf(
+            FinalChapter(startSeconds = 0.0, title = "The Awakening"),
+            FinalChapter(startSeconds = 600.0, title = "Secret Betrayal"),
+            FinalChapter(startSeconds = 1200.0, title = "   ")
+        )
+
+        assertEquals("The Awakening", resolvePlayerChapterLabel(chapters, 1, highestUnlockedChapter = 1))
+        assertEquals("Chapter 2", resolvePlayerChapterLabel(chapters, 2, highestUnlockedChapter = 1))
+        assertEquals("Secret Betrayal", resolvePlayerChapterLabel(chapters, 2, highestUnlockedChapter = 2))
+        assertEquals("Chapter 3", resolvePlayerChapterLabel(chapters, 3, highestUnlockedChapter = 3))
     }
 }

@@ -8,11 +8,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -20,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
@@ -128,160 +139,226 @@ fun ChapterDecoderApp(
     }
 
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(hostState = snackbarHostState) }
+    val playbackState by viewModel.playbackState.collectAsState()
+    val activePlaybackBook = playbackState.activeBookId?.let { id ->
+        uiState.savedBooks.firstOrNull { it.id == id }
+    }
+    val showMiniPlayer = activePlaybackBook != null &&
+        (uiState.currentScreen is AppScreen.Library || uiState.currentScreen is AppScreen.Book)
 
-    Crossfade(
-        targetState = uiState.currentScreen,
-        label = "screen_transition",
-        modifier = Modifier.fillMaxSize()
-    ) { screen ->
-        when (screen) {
-            is AppScreen.Library -> {
-                LibraryScreen(
-                    books = uiState.savedBooks,
-                    defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
-                    matchCoverAccent = uiState.appSettings.matchCoverAccent,
-                    isBusy = uiState.isBusy,
-                    onOpenBook = { bookId -> viewModel.openBook(bookId) },
-                    onOpenChapterInjector = { targetId -> viewModel.openChapterInjector(targetId) },
-                    onOpenSettings = { viewModel.openSettings() },
-                    onAddFromAudiobookFile = {
-                        viewModel.prepareMetadataProbe(null)
-                        metadataPickerLauncher.launch(arrayOf("audio/*"))
-                    },
-                    onAddManualBook = { title, author -> viewModel.addManualBook(title, author) },
-                    onUpdateBookMetadata = { bookId, title, author ->
-                        viewModel.updateBookMetadata(bookId, title, author)
-                    },
-                    onRescanBookMetadata = { bookId ->
-                        viewModel.prepareMetadataProbe(bookId)
-                        metadataPickerLauncher.launch(arrayOf("audio/*"))
-                    },
-                    onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
-                    onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
-                    snackbarHost = snackbarHost
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(
+                    if (showMiniPlayer) {
+                        // ux: consume nav bar inset above MiniPlayerBar so Scaffolds do not add duplicate padding
+                        Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                    } else {
+                        Modifier
+                    }
                 )
-            }
+        ) {
+            Crossfade(
+                targetState = uiState.currentScreen,
+                label = "screen_transition",
+                modifier = Modifier.fillMaxSize()
+            ) { screen ->
+                when (screen) {
+                    is AppScreen.Library -> {
+                        LibraryScreen(
+                            books = uiState.savedBooks,
+                            defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
+                            matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                            isBusy = uiState.isBusy,
+                            onOpenBook = { bookId -> viewModel.openBook(bookId) },
+                            onOpenChapterInjector = { targetId -> viewModel.openChapterInjector(targetId) },
+                            onOpenSettings = { viewModel.openSettings() },
+                            onAddFromAudiobookFile = {
+                                viewModel.prepareMetadataProbe(null)
+                                metadataPickerLauncher.launch(arrayOf("audio/*"))
+                            },
+                            onAddManualBook = { title, author -> viewModel.addManualBook(title, author) },
+                            onUpdateBookMetadata = { bookId, title, author ->
+                                viewModel.updateBookMetadata(bookId, title, author)
+                            },
+                            onRescanBookMetadata = { bookId ->
+                                viewModel.prepareMetadataProbe(bookId)
+                                metadataPickerLauncher.launch(arrayOf("audio/*"))
+                            },
+                            onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
+                            onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
+                            snackbarHost = snackbarHost
+                        )
+                    }
 
-            is AppScreen.Book -> {
-                val book = uiState.savedBooks.firstOrNull { it.id == screen.bookId }
-                if (book == null) {
-                    if (uiState.hasLoadedBooks) {
-                        LaunchedEffect(screen.bookId) {
-                            viewModel.navigateBackToLibrary()
+                    is AppScreen.Book -> {
+                        val book = uiState.savedBooks.firstOrNull { it.id == screen.bookId }
+                        if (book == null) {
+                            if (uiState.hasLoadedBooks) {
+                                LaunchedEffect(screen.bookId) {
+                                    viewModel.navigateBackToLibrary()
+                                }
+                            }
+                        } else {
+                            BookScreen(
+                                book = book,
+                                defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
+                                matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                                isBusy = uiState.isBusy,
+                                onBack = { viewModel.navigateBackToLibrary() },
+                                onGenerateSummary = { bookId -> viewModel.generateSummary(bookId) },
+                                onSummaryChanged = { bookId, summary -> viewModel.updateBookSummary(bookId, summary) },
+                                onCopySummaryPrompt = { title, author ->
+                                    val prompt = buildExternalAiSummaryPrompt(title = title, author = author)
+                                    copyTextToClipboard(context, "ABCD Summary Prompt", prompt)
+                                },
+                                onReadClipboard = { readTextFromClipboard(context) },
+                                onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
+                                onSpeedChanged = { bookId, newSpeed -> viewModel.updateBookSpeed(bookId, newSpeed) },
+                                onUpdateMetadata = { bookId, title, author ->
+                                    viewModel.updateBookMetadata(bookId, title, author)
+                                },
+                                onRescanAudioMetadata = { bookId ->
+                                    viewModel.prepareMetadataProbe(bookId)
+                                    metadataPickerLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onOpenChapterInjector = { bookId -> viewModel.openChapterInjector(bookId) },
+                                onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
+                                onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
+                                snackbarHost = snackbarHost
+                            )
                         }
                     }
-                } else {
-                    BookScreen(
-                        book = book,
-                        defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
-                        matchCoverAccent = uiState.appSettings.matchCoverAccent,
-                        isBusy = uiState.isBusy,
-                        onBack = { viewModel.navigateBackToLibrary() },
-                        onGenerateSummary = { bookId -> viewModel.generateSummary(bookId) },
-                        onSummaryChanged = { bookId, summary -> viewModel.updateBookSummary(bookId, summary) },
-                        onCopySummaryPrompt = { title, author ->
-                            val prompt = buildExternalAiSummaryPrompt(title = title, author = author)
-                            copyTextToClipboard(context, "ABCD Summary Prompt", prompt)
-                        },
-                        onReadClipboard = { readTextFromClipboard(context) },
-                        onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
-                        onSpeedChanged = { bookId, newSpeed -> viewModel.updateBookSpeed(bookId, newSpeed) },
-                        onUpdateMetadata = { bookId, title, author ->
-                            viewModel.updateBookMetadata(bookId, title, author)
-                        },
-                        onRescanAudioMetadata = { bookId ->
-                            viewModel.prepareMetadataProbe(bookId)
-                            metadataPickerLauncher.launch(arrayOf("audio/*"))
-                        },
-                        onOpenChapterInjector = { bookId -> viewModel.openChapterInjector(bookId) },
-                        onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
-                        onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
-                        snackbarHost = snackbarHost
-                    )
+
+                    is AppScreen.Player -> {
+                        val book = uiState.savedBooks.firstOrNull { it.id == screen.bookId }
+                        if (book == null) {
+                            if (uiState.hasLoadedBooks) {
+                                LaunchedEffect(screen.bookId) {
+                                    viewModel.navigateBackToLibrary()
+                                }
+                            }
+                        } else {
+                            LaunchedEffect(book.id) {
+                                viewModel.refreshListeningHistory(book.id)
+                            }
+                            PlayerScreen(
+                                book = book,
+                                playback = playbackState,
+                                settings = uiState.appSettings,
+                                listeningHistory = uiState.listeningHistory,
+                                matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                                onBack = { viewModel.navigateBackToLibrary() },
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onSeekTo = { positionMs, trigger -> viewModel.seekTo(positionMs, trigger) },
+                                onSpeedChanged = { newSpeed -> viewModel.updateBookSpeed(book.id, newSpeed) },
+                                onOpenSummaries = { viewModel.openBook(book.id) }
+                            )
+                        }
+                    }
+
+                    is AppScreen.ChapterInjector -> {
+                        val injector = uiState.injector
+                        ChapterInjectorScreen(
+                            defaultNoiseDb = uiState.appSettings.defaultNoiseDb,
+                            defaultSilenceSec = uiState.appSettings.defaultSilenceSec,
+                            stagedFile = injector.stagedInputFile,
+                            fileName = injector.fileName,
+                            sourceExtension = injector.sourceExtension,
+                            bookTitle = injector.title,
+                            bookAuthor = injector.author,
+                            totalDurationSeconds = injector.totalDurationSeconds,
+                            lastExportedChapters = injector.lastExportedChapters,
+                            isExternalBusy = uiState.isBusy,
+                            onBack = { viewModel.exitChapterInjector() },
+                            onPickAudiobookFile = { injectorPickerLauncher.launch(arrayOf("audio/*")) },
+                            onExportReady = { builtFile, chapters, ext, title, origName ->
+                                val suggestedName = viewModel.prepareExportOutput(
+                                    builtFile = builtFile,
+                                    chapters = chapters,
+                                    extension = ext,
+                                    title = title,
+                                    originalName = origName
+                                )
+                                saveExportLauncher.launch(suggestedName)
+                            },
+                            onSaveChaptersToLibrary = { chapters, duration ->
+                                viewModel.saveChaptersToLibrary(
+                                    targetBookId = screen.targetBookId,
+                                    chapters = chapters,
+                                    duration = duration
+                                )
+                            },
+                            onShowMessage = { msg -> viewModel.showMessage(msg) },
+                            onFfmpegLog = { log -> viewModel.recordFfmpegLog(log) },
+                            onError = { err -> viewModel.recordError(err) }
+                        )
+                    }
+
+                    is AppScreen.Settings -> {
+                        SettingsScreen(
+                            settings = uiState.appSettings,
+                            cacheSizeLabel = uiState.cacheSizeLabel,
+                            hasDiagnostics = uiState.hasDiagnostics,
+                            savedBookCount = uiState.savedBooks.size,
+                            isBusy = uiState.isBusy,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            isCheckingUpdate = uiState.isCheckingUpdate,
+                            isDownloadingUpdate = uiState.isDownloadingUpdate,
+                            downloadProgress = uiState.downloadProgress,
+                            availableUpdate = uiState.availableUpdate,
+                            showUpdateSheet = uiState.showUpdateSheet,
+                            onBack = { viewModel.navigateBackToLibrary() },
+                            onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
+                            onExportLibrary = {
+                                exportLibraryLauncher.launch(defaultLibraryBackupFileName())
+                            },
+                            onImportLibrary = {
+                                // compat: some SAF providers mislabel .json files as octet-stream or text
+                                importLibraryLauncher.launch(arrayOf("*/*"))
+                            },
+                            onClearCache = { viewModel.clearCache() },
+                            onCopyDiagnostics = {
+                                val report = viewModel.buildDiagnosticReportText(
+                                    status = if (uiState.lastErrorMessage.isNotBlank()) "Error" else "OK"
+                                )
+                                copyTextToClipboard(context, "ABCD Diagnostics", report)
+                                viewModel.showMessage("Diagnostics copied to clipboard.")
+                            },
+                            onCheckForUpdates = { viewModel.checkForUpdates() },
+                            onOpenUpdateSheet = { viewModel.setUpdateSheetVisible(true) },
+                            onDismissUpdateSheet = { viewModel.setUpdateSheetVisible(false) },
+                            onDownloadAndInstallUpdate = { update ->
+                                if (!canRequestPackageInstalls(context)) {
+                                    openUnknownAppSourcesSettings(context)
+                                    viewModel.showMessage("Allow installs from this source, then tap Install again.")
+                                } else {
+                                    viewModel.downloadUpdate(update)
+                                }
+                            },
+                            snackbarHost = snackbarHost
+                        )
+                    }
                 }
             }
+        }
 
-            is AppScreen.ChapterInjector -> {
-                val injector = uiState.injector
-                ChapterInjectorScreen(
-                    defaultNoiseDb = uiState.appSettings.defaultNoiseDb,
-                    defaultSilenceSec = uiState.appSettings.defaultSilenceSec,
-                    stagedFile = injector.stagedInputFile,
-                    fileName = injector.fileName,
-                    sourceExtension = injector.sourceExtension,
-                    bookTitle = injector.title,
-                    bookAuthor = injector.author,
-                    totalDurationSeconds = injector.totalDurationSeconds,
-                    lastExportedChapters = injector.lastExportedChapters,
-                    isExternalBusy = uiState.isBusy,
-                    onBack = { viewModel.exitChapterInjector() },
-                    onPickAudiobookFile = { injectorPickerLauncher.launch(arrayOf("audio/*")) },
-                    onExportReady = { builtFile, chapters, ext, title, origName ->
-                        val suggestedName = viewModel.prepareExportOutput(
-                            builtFile = builtFile,
-                            chapters = chapters,
-                            extension = ext,
-                            title = title,
-                            originalName = origName
-                        )
-                        saveExportLauncher.launch(suggestedName)
-                    },
-                    onSaveChaptersToLibrary = { chapters, duration ->
-                        viewModel.saveChaptersToLibrary(
-                            targetBookId = screen.targetBookId,
-                            chapters = chapters,
-                            duration = duration
-                        )
-                    },
-                    onShowMessage = { msg -> viewModel.showMessage(msg) },
-                    onFfmpegLog = { log -> viewModel.recordFfmpegLog(log) },
-                    onError = { err -> viewModel.recordError(err) }
-                )
-            }
-
-            is AppScreen.Settings -> {
-                SettingsScreen(
-                    settings = uiState.appSettings,
-                    cacheSizeLabel = uiState.cacheSizeLabel,
-                    hasDiagnostics = uiState.hasDiagnostics,
-                    savedBookCount = uiState.savedBooks.size,
-                    isBusy = uiState.isBusy,
-                    currentVersionName = BuildConfig.VERSION_NAME,
-                    currentVersionCode = BuildConfig.VERSION_CODE,
-                    isCheckingUpdate = uiState.isCheckingUpdate,
-                    isDownloadingUpdate = uiState.isDownloadingUpdate,
-                    downloadProgress = uiState.downloadProgress,
-                    availableUpdate = uiState.availableUpdate,
-                    showUpdateSheet = uiState.showUpdateSheet,
-                    onBack = { viewModel.navigateBackToLibrary() },
-                    onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
-                    onExportLibrary = {
-                        exportLibraryLauncher.launch(defaultLibraryBackupFileName())
-                    },
-                    onImportLibrary = {
-                        // compat: some SAF providers mislabel .json files as octet-stream or text
-                        importLibraryLauncher.launch(arrayOf("*/*"))
-                    },
-                    onClearCache = { viewModel.clearCache() },
-                    onCopyDiagnostics = {
-                        val report = viewModel.buildDiagnosticReportText(
-                            status = if (uiState.lastErrorMessage.isNotBlank()) "Error" else "OK"
-                        )
-                        copyTextToClipboard(context, "ABCD Diagnostics", report)
-                        viewModel.showMessage("Diagnostics copied to clipboard.")
-                    },
-                    onCheckForUpdates = { viewModel.checkForUpdates() },
-                    onOpenUpdateSheet = { viewModel.setUpdateSheetVisible(true) },
-                    onDismissUpdateSheet = { viewModel.setUpdateSheetVisible(false) },
-                    onDownloadAndInstallUpdate = { update ->
-                        if (!canRequestPackageInstalls(context)) {
-                            openUnknownAppSourcesSettings(context)
-                            viewModel.showMessage("Allow installs from this source, then tap Install again.")
-                        } else {
-                            viewModel.downloadUpdate(update)
-                        }
-                    },
-                    snackbarHost = snackbarHost
+        if (showMiniPlayer) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MiniPlayerBar(
+                    book = activePlaybackBook,
+                    playback = playbackState,
+                    onOpenPlayer = { viewModel.openPlayer(activePlaybackBook.id) },
+                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }
