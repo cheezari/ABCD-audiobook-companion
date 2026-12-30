@@ -57,8 +57,11 @@ import kotlinx.coroutines.launch
 data class ChapterSummarySection(
     val chapterNumber: Int,
     val heading: String,
-    val body: String
+    val body: String,
+    val positionIndex: Int = chapterNumber
 )
+
+private val PART_HEADER_REGEX = Regex("""(?i)^part\s+(?:\d+|[IVXLCDM]+)\b.*""")
 
 fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
     val cleanedRaw = rawText.lines()
@@ -71,20 +74,36 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
     val currentBody = StringBuilder()
     var autoNum = 1
     var sawExplicitHeader = false
+    var pendingPartHeading: String? = null
 
     fun flush() {
         val cleanedBody = currentBody.toString().replace("**", "").trim()
-        if (currentHeading.isNotBlank() || cleanedBody.isNotBlank()) {
-            val headingText = currentHeading.replace("**", "").trim().ifBlank { "Chapter $autoNum" }
-            val matchedNum = Regex("""(?i)\bchapter\s+(\d+)""").find(headingText)
+        val rawHeading = currentHeading.replace("**", "").trim()
+        if (cleanedBody.isBlank() && PART_HEADER_REGEX.matches(rawHeading)) {
+            // product: fold empty part dividers into the next chapter so positions stay aligned
+            pendingPartHeading = rawHeading
+            currentHeading = ""
+            currentBody.clear()
+            return
+        }
+        if (rawHeading.isNotBlank() || cleanedBody.isNotBlank()) {
+            val baseHeading = rawHeading.ifBlank { "Chapter $autoNum" }
+            val matchedNum = Regex("""(?i)\bchapter\s+(\d+)""").find(baseHeading)
                 ?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: autoNum
             val chapterNum = matchedNum.coerceAtLeast(1)
+            val headingText = if (pendingPartHeading != null) {
+                "$pendingPartHeading — $baseHeading"
+            } else {
+                baseHeading
+            }
+            pendingPartHeading = null
             sections.add(
                 ChapterSummarySection(
                     chapterNumber = chapterNum,
                     heading = headingText,
-                    body = cleanedBody
+                    body = cleanedBody,
+                    positionIndex = sections.size + 1
                 )
             )
             // order: keep unnumbered trailing sections (like Epilogue) ahead of prior numbered chapters
@@ -95,7 +114,7 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
     }
 
     val headerRegex = Regex(
-        """^\s*(?:#+\s*|\*\*\s*)?(?:Chapter|Part|Section|Prologue|Epilogue)\b.*""",
+        """^\s*(?:#+\s*|\*\*\s*)?(?:(?:Chapter|Part|Section)\s+(?:\d+|[IVXLCDM]+)\b.*|(?:Prologue|Epilogue)(?:\s*[:\-—].*)?(?:\*\*)?)$""",
         RegexOption.IGNORE_CASE
     )
     for (line in lines) {
@@ -138,9 +157,9 @@ fun findSectionIndexForChapter(
     chapterNumber: Int
 ): Int {
     if (sections.isEmpty()) return 0
-    val exactIndex = sections.indexOfFirst { it.chapterNumber == chapterNumber }
+    val exactIndex = sections.indexOfFirst { it.positionIndex == chapterNumber }
     if (exactIndex >= 0) return exactIndex
-    val priorIndex = sections.indexOfLast { it.chapterNumber <= chapterNumber }
+    val priorIndex = sections.indexOfLast { it.positionIndex <= chapterNumber }
     return if (priorIndex >= 0) priorIndex else 0
 }
 
@@ -239,7 +258,7 @@ fun SpoilerSafeSummaryCard(
         resolveChapterDurationsForSummaries(sections, audioChapters)
     }
     val maxSectionChapter = remember(sections) {
-        sections.maxOfOrNull { it.chapterNumber } ?: 1
+        sections.maxOfOrNull { it.positionIndex } ?: 1
     }
     val revealedChapters = remember(summaryText) { mutableStateMapOf<Int, Boolean>() }
     val colors = MaterialTheme.colorScheme
@@ -313,13 +332,13 @@ fun SpoilerSafeSummaryCard(
                         modifier = Modifier.heightIn(max = 320.dp)
                     ) {
                         sections.forEachIndexed { index, sec ->
-                            val isLockedInMenu = sec.chapterNumber > currentChapter
-                            val isBookmarked = sec.chapterNumber == currentChapter
+                            val isLockedInMenu = sec.positionIndex > currentChapter
+                            val isBookmarked = sec.positionIndex == currentChapter
                             DropdownMenuItem(
                                 text = {
                                     // product: never show titles for chapters past the bookmark in the quick-jump menu
                                     Text(
-                                        text = if (isLockedInMenu) "Chapter ${sec.chapterNumber}" else sec.heading,
+                                        text = if (isLockedInMenu) "Chapter ${sec.positionIndex}" else sec.heading,
                                         style = if (isLockedInMenu) {
                                             MaterialTheme.typography.bodyMedium.tabular()
                                         } else {
@@ -345,7 +364,7 @@ fun SpoilerSafeSummaryCard(
                                 },
                                 onClick = {
                                     dropdownExpanded = false
-                                    onCurrentChapterChange(sec.chapterNumber)
+                                    onCurrentChapterChange(sec.positionIndex)
                                     scope.launch { pagerState.animateScrollToPage(index) }
                                 }
                             )
@@ -391,9 +410,9 @@ fun SpoilerSafeSummaryCard(
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val sec = sections[page]
-            val isSpoiler = sec.chapterNumber > currentChapter
+            val isSpoiler = sec.positionIndex > currentChapter
             val isRevealed = !isSpoiler || (revealedChapters[page] == true)
-            val isCurrent = sec.chapterNumber == currentChapter
+            val isCurrent = sec.positionIndex == currentChapter
             val baseDuration = durationMap[page]
             val durationLabel = baseDuration?.let { dur ->
                 formatCompactDuration(adjustDurationForSpeed(dur, listeningSpeed))
@@ -433,7 +452,7 @@ fun SpoilerSafeSummaryCard(
                         ) {
                             // product: hide heading text for locked chapters so swiping never spoils plot
                             Text(
-                                text = "Chapter ${sec.chapterNumber}",
+                                text = "Chapter ${sec.positionIndex}",
                                 style = MaterialTheme.typography.titleMedium.tabular(),
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -460,14 +479,14 @@ fun SpoilerSafeSummaryCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
-                                    contentDescription = "Reveal Chapter ${sec.chapterNumber}",
+                                    contentDescription = "Reveal Chapter ${sec.positionIndex}",
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
                         }
 
                         Text(
-                            text = "Tap lock to reveal Chapter ${sec.chapterNumber}",
+                            text = "Tap lock to reveal Chapter ${sec.positionIndex}",
                             style = MaterialTheme.typography.titleSmall,
                             textAlign = TextAlign.Center
                         )
@@ -545,10 +564,10 @@ fun SpoilerSafeSummaryCard(
 
                         if (isSpoiler) {
                             TextButton(
-                                onClick = { onCurrentChapterChange(sec.chapterNumber) },
+                                onClick = { onCurrentChapterChange(sec.positionIndex) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text("Set bookmark to Ch. ${sec.chapterNumber}")
+                                Text("Set bookmark to Ch. ${sec.positionIndex}")
                             }
                         }
                     }

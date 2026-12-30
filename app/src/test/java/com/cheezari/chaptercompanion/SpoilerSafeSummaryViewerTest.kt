@@ -137,4 +137,79 @@ class SpoilerSafeSummaryViewerTest {
         assertEquals("Chapter 1: Departure", sections[0].heading)
         assertEquals("Alice leaves home.\n\nShe boards the train.", sections[0].body)
     }
+
+    @Test
+    fun parseChapterSummarySectionsAssignsMonotonicPositionForRestartedParts() {
+        val raw = """
+            Part 1
+            Chapter 1: Opening
+            Start of part one.
+
+            Chapter 2: Climax
+            End of part one.
+
+            Part 2
+            Chapter 1: Reset
+            Should stay locked past chapter 2.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(3, sections.size)
+        assertEquals(1, sections[0].positionIndex)
+        assertEquals(2, sections[1].positionIndex)
+        assertEquals(3, sections[2].positionIndex)
+        assertEquals(1, sections[2].chapterNumber)
+    }
+
+    @Test
+    fun parseChapterSummarySectionsIgnoresBodyLinesStartingWithPart() {
+        val raw = """
+            Chapter 1: Harbor
+            Part of the crew mutinies during the storm.
+            Section leaders gather on deck.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(1, sections.size)
+        assertEquals("Chapter 1: Harbor", sections[0].heading)
+        assertEquals(
+            "Part of the crew mutinies during the storm.\nSection leaders gather on deck.",
+            sections[0].body
+        )
+    }
+
+    @Test
+    fun parseChapterSummarySectionsIgnoresProseStartingWithPrologueOrEpilogue() {
+        val raw = """
+            Chapter 1: Harbor
+            Prologue events still haunt the captain.
+            Epilogue details remain secret.
+
+            **Prologue: Before the Storm**
+            Years earlier, the ship launched.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(2, sections.size)
+        assertEquals("Chapter 1: Harbor", sections[0].heading)
+        assertEquals(
+            "Prologue events still haunt the captain.\nEpilogue details remain secret.",
+            sections[0].body
+        )
+        assertEquals("Prologue: Before the Storm", sections[1].heading)
+        assertEquals(2, sections[1].positionIndex)
+    }
+
+    @Test
+    fun findSectionIndexForChapterMatchesPositionIndexWhenChaptersRestart() {
+        val sections = listOf(
+            ChapterSummarySection(1, "Part 1 — Chapter 1: Opening", "One.", positionIndex = 1),
+            ChapterSummarySection(2, "Chapter 2: Climax", "Two.", positionIndex = 2),
+            ChapterSummarySection(1, "Part 2 — Chapter 1: Reset", "Three.", positionIndex = 3)
+        )
+        assertEquals(0, findSectionIndexForChapter(sections, 1))
+        assertEquals(1, findSectionIndexForChapter(sections, 2))
+        assertEquals(2, findSectionIndexForChapter(sections, 3))
+        assertEquals(2, findSectionIndexForChapter(sections, 4))
+    }
 }
