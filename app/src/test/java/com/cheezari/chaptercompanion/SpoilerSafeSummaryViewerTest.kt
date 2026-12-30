@@ -212,4 +212,69 @@ class SpoilerSafeSummaryViewerTest {
         assertEquals(2, findSectionIndexForChapter(sections, 3))
         assertEquals(2, findSectionIndexForChapter(sections, 4))
     }
+
+    @Test
+    fun parseChapterSummarySectionsFoldsMarkdownPartDividers() {
+        val raw = """
+            # Part 1
+            Chapter 1: Opening
+            Start of part one.
+
+            ## Part 2
+            Chapter 1: Reset
+            Start of part two.
+
+            ## Part II: Exile
+            Chapter 2: Return
+            End of part two.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(3, sections.size)
+        assertEquals(1, sections[0].positionIndex)
+        assertEquals(1, sections[0].chapterNumber)
+        assertEquals("Part 1 — Chapter 1: Opening", sections[0].heading)
+        assertEquals(2, sections[1].positionIndex)
+        assertEquals(1, sections[1].chapterNumber)
+        assertEquals("Part 2 — Chapter 1: Reset", sections[1].heading)
+        assertEquals(3, sections[2].positionIndex)
+        assertEquals(2, sections[2].chapterNumber)
+        assertEquals("Part II: Exile — Chapter 2: Return", sections[2].heading)
+    }
+
+    @Test
+    fun parseChapterSummarySectionsIgnoresProseStartingWithLowercaseRomanLetters() {
+        val raw = """
+            Chapter 1: Harbor
+            Part did not go smoothly.
+            Section mid deck leaders met.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(1, sections.size)
+        assertEquals("Chapter 1: Harbor", sections[0].heading)
+        assertEquals(
+            "Part did not go smoothly.\nSection mid deck leaders met.",
+            sections[0].body
+        )
+    }
+
+    @Test
+    fun parseChapterSummarySectionsParsesStandaloneBoldPrologue() {
+        val raw = """
+            **Prologue**
+            Before the journey begins.
+
+            Chapter 1: Departure
+            They leave home.
+        """.trimIndent()
+
+        val sections = parseChapterSummarySections(raw)
+        assertEquals(2, sections.size)
+        assertEquals("Prologue", sections[0].heading)
+        assertEquals(1, sections[0].positionIndex)
+        assertEquals("Before the journey begins.", sections[0].body)
+        assertEquals("Chapter 1: Departure", sections[1].heading)
+        assertEquals(2, sections[1].positionIndex)
+    }
 }

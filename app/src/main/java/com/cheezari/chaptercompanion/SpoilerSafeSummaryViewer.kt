@@ -61,7 +61,7 @@ data class ChapterSummarySection(
     val positionIndex: Int = chapterNumber
 )
 
-private val PART_HEADER_REGEX = Regex("""(?i)^part\s+(?:\d+|[IVXLCDM]+)\b.*""")
+private val PART_HEADER_REGEX = Regex("""^(?:#+\s*)?(?i:part)\s+(?:\d+|[IVXLCDM]+)\b.*""")
 
 fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
     val cleanedRaw = rawText.lines()
@@ -78,7 +78,7 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
 
     fun flush() {
         val cleanedBody = currentBody.toString().replace("**", "").trim()
-        val rawHeading = currentHeading.replace("**", "").trim()
+        val rawHeading = currentHeading.replace("**", "").trimStart('#').trim()
         if (cleanedBody.isBlank() && PART_HEADER_REGEX.matches(rawHeading)) {
             // product: fold empty part dividers into the next chapter so positions stay aligned
             pendingPartHeading = rawHeading
@@ -114,8 +114,7 @@ fun parseChapterSummarySections(rawText: String): List<ChapterSummarySection> {
     }
 
     val headerRegex = Regex(
-        """^\s*(?:#+\s*|\*\*\s*)?(?:(?:Chapter|Part|Section)\s+(?:\d+|[IVXLCDM]+)\b.*|(?:Prologue|Epilogue)(?:\s*[:\-—].*)?(?:\*\*)?)$""",
-        RegexOption.IGNORE_CASE
+        """^\s*(?:#+\s*|\*\*\s*)?(?:(?i:chapter|part|section)\s+(?:\d+|[IVXLCDM]+)\b.*|(?i:prologue|epilogue)(?:\s*[:\-—].*)?(?:\*\*)?)$"""
     )
     for (line in lines) {
         val trimmed = line.trim()
