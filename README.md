@@ -21,6 +21,13 @@ ABCD is an Android companion for audiobook listeners, inspired by [Voice Audiobo
 
 ABCD is also growing into a full local audiobook player. Upcoming phases add built-in playback, Hardcover progress sync, folder scanning for multi-file MP3 books, and Android Auto support.
 
+## How It Works
+
+1. Add an `.mp3` or `.m4b` audiobook file, or enter a book title manually.
+2. Open the book to set your listening speed and current chapter bookmark.
+3. Generate or paste chapter summaries, then swipe through spoiler-safe recap cards.
+4. Open **Chapter Injector** when a file needs chapter markers, then export losslessly.
+
 ## Feature Status
 
 ### Implemented (Available Now)
@@ -48,13 +55,6 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 | **Phase 2** | Hardcover Sync | Planned | Automatic percentage-based progress sync with remote-first conflict prompts. |
 | **Phase 3** | Folder Scan & Multi-File MP3 | Planned | Automatic folder discovery and seamless playback across multi-file MP3 books. |
 | **Phase 4** | Android Auto | Planned | Car controls and book-only browsing without leaking locked chapter titles. |
-
-## How It Works
-
-1. Add an `.mp3` or `.m4b` audiobook file, or enter a book title manually.
-2. Open the book to set your listening speed and current chapter bookmark.
-3. Generate or paste chapter summaries, then swipe through spoiler-safe recap cards.
-4. Open **Chapter Injector** when a file needs chapter markers, then export losslessly.
 
 ## Privacy
 
