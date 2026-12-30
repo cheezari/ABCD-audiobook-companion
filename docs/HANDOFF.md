@@ -2,18 +2,19 @@
 
 ## Current backlog item
 
-Phase 0 (`B1`–`B7`, `L1`, `P0`) is complete on `feat/phase-0-foundation-and-room` with a Pull Request open against `main`.
+Phase 0 PR #1 is merged into `main`, and beta release `v1.1.4-beta.1` is tagged. Currently updating the handoff workflow, `README.md`, and the GitHub repository description.
 
 ## Branch
 
-- `feat/phase-0-foundation-and-room` (branched from `docs/player-hardcover-design`, latest code commit `e570afb`).
+- `docs/handoff-readme-roadmap` (branched from `main` at `66e6cb3`).
 
 ## Last checks
 
-- `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease` passed (`BUILD SUCCESSFUL`, 64/64 unit tests, release R8 with Room `2.8.5` + KSP `2.3.16`, `lintVitalRelease`).
-- Final whole-branch review returned **Ready to merge/PR** (0 Critical, 0 Important findings).
-- `python3 scripts/check_comment_reasons.py --staged` passed across all Phase 0 commits.
+- PR #1 merged into `main` with `CI Checks / test-and-lint` passing.
+- Tag `v1.1.4-beta.1` pushed on `main`; GitHub Actions run `52766067831` triggered.
 
 ## Exact next step
 
-Wait for GitHub CI on the PR, verify Room migration and release R8 APK on Pixel 8 Pro, merge the PR into `main`, then start `P1` (Core Media3 player and synced summaries) on a new branch.
+1. Merge `docs/handoff-readme-roadmap` into `main`.
+2. Confirm `v1.1.4-beta.1` on Pixel 8 Pro, then tag stable `v1.1.4`.
+3. Start `P1` (Core Media3 player and synced summaries) on a new branch from `main`.
