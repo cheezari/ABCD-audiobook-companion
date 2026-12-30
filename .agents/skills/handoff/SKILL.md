@@ -20,7 +20,7 @@ ABCD keeps one home for every fact so docs stay short and accurate.
 
 | What changed | Update this file |
 |---|---|
-| Listener-facing feature, setup, or build requirement | `README.md` (and GitHub description with `gh repo edit` if needed) |
+| Listener-facing feature, setup, build requirement, or phase status | `README.md` (Feature Status and Implementation Timeline) and GitHub description (`gh repo edit`) |
 | Product scope or default setting | `docs/PROJECT_SPEC.md` |
 | Source file added, moved, or removed | `.agents/skills/architecture/SKILL.md` |
 | Architectural or product decision made | `docs/DECISIONS.md` (newest first) |
@@ -35,5 +35,6 @@ ABCD keeps one home for every fact so docs stay short and accurate.
 4. Update `docs/HANDOFF.md` (under one page) with the current backlog item, branch, last checks, and exact next step.
 5. Update `docs/BACKLOG.md` and `docs/DECISIONS.md` if affected.
 6. Update only the other docs from the table above that the change affects.
-7. Commit on the feature branch with one imperative line under 60 characters.
-8. Keep all docs in Simplified Technical English (short sentences, active voice).
+7. Screen `README.md` and the GitHub repository description (`gh repo view --json description`) after every change. Keep both in plain, listener-friendly English with all important information. Confirm the **Feature Status** (Implemented, In Progress) and **Implementation Timeline** (Phases 0–4) match current work. Update the GitHub description with `gh repo edit --description "..."` whenever it drifts.
+8. Commit on the feature branch with one imperative line under 60 characters.
+9. Keep all docs in Simplified Technical English (short sentences, active voice).

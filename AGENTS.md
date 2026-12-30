@@ -18,7 +18,7 @@ Keep each fact in one place:
 - Start: read [docs/HANDOFF.md](docs/HANDOFF.md) and [docs/BACKLOG.md](docs/BACKLOG.md), then suggest one item.
 - Work on one backlog item per chat and per branch. Do not commit work to `main`.
 - "Add to backlog" means record the item in [docs/BACKLOG.md](docs/BACKLOG.md) and do not build it.
-- "Wrap up" means run checks, update `docs/HANDOFF.md`, `docs/BACKLOG.md`, and `docs/DECISIONS.md` (when a decision was made), and commit on the branch.
+- "Wrap up" means run checks, screen `README.md` and the GitHub description for plain English and current status, update `docs/HANDOFF.md`, `docs/BACKLOG.md`, and `docs/DECISIONS.md` (when a decision was made), and commit on the branch.
 - Publish a beta release and wait for the owner to confirm it on their phone before a stable release.
 - When releasing, create an annotated tag (`git tag -a vX.Y.Z`) with a `### What's New` bullet list of listener-facing changes. `.github/workflows/release.yml` appends the full changelog automatically.
 - Update only the docs that a change affects.
