@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -105,6 +106,11 @@ fun partitionLibraryBooks(books: List<SavedBookRecord>, query: String): LibraryP
     )
 }
 
+internal fun resolveLibraryAudioStatusLabel(book: SavedBookRecord): String? {
+    if (book.audioState != AUDIO_STATE_SUMMARY_ONLY) return null
+    return if (book.sourceFileName.isNotBlank()) "File missing" else "Summary only"
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
@@ -113,6 +119,7 @@ fun LibraryScreen(
     matchCoverAccent: Boolean,
     isBusy: Boolean,
     onOpenBook: (String) -> Unit,
+    onPlayBook: (String) -> Unit,
     onOpenChapterInjector: (String?) -> Unit,
     onOpenSettings: () -> Unit,
     onAddFromAudiobookFile: () -> Unit,
@@ -334,6 +341,7 @@ fun LibraryScreen(
                                         defaultListeningSpeed
                                     ),
                                     onOpen = { onOpenBook(heroBook.id) },
+                                    onPlay = { onPlayBook(heroBook.id) },
                                     onLongClick = { actionBook = heroBook }
                                 )
                             }
@@ -371,6 +379,7 @@ fun LibraryScreen(
                                         ),
                                         shape = shape,
                                         onClick = { onOpenBook(book.id) },
+                                        onPlay = { onPlayBook(book.id) },
                                         onLongClick = { actionBook = book },
                                         onMoreClick = { actionBook = book }
                                     )
@@ -410,6 +419,7 @@ fun LibraryScreen(
                                         ),
                                         shape = shape,
                                         onClick = { onOpenBook(book.id) },
+                                        onPlay = { onPlayBook(book.id) },
                                         onLongClick = { actionBook = book },
                                         onMoreClick = { actionBook = book }
                                     )
@@ -544,6 +554,17 @@ fun LibraryScreen(
                             )
                         }
                     }
+                }
+
+                if (target.audioState == AUDIO_STATE_PLAYABLE) {
+                    IslandRow(
+                        title = "Play",
+                        leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                        onClick = {
+                            actionBook = null
+                            onPlayBook(target.id)
+                        }
+                    )
                 }
 
                 IslandRow(
@@ -815,11 +836,16 @@ private fun LibraryHeroCard(
     book: SavedBookRecord,
     effectiveSpeed: Float,
     onOpen: () -> Unit,
+    onPlay: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val tint = if (colors.surface.luminance() < 0.5f) 0.40f else 0.88f
     val metaLine = remember(book, effectiveSpeed) { formatBookMetaLine(book, effectiveSpeed) }
+    val audioStatusLabel = remember(book.audioState, book.sourceFileName) {
+        resolveLibraryAudioStatusLabel(book)
+    }
+    val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
 
     Box(
         modifier = Modifier
@@ -878,15 +904,49 @@ private fun LibraryHeroCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (audioStatusLabel != null) {
+                        Text(
+                            text = audioStatusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (book.sourceFileName.isNotBlank()) {
+                                colors.error
+                            } else {
+                                colors.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            BouncyPrimaryButton(
-                text = "Open Summaries",
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                onClick = onOpen,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (isPlayable) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    BouncyPrimaryButton(
+                        text = "Play",
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = onPlay,
+                        modifier = Modifier.weight(1f)
+                    )
+                    BouncyTonalButton(
+                        text = "Summaries",
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        onClick = onOpen,
+                        height = 56.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                BouncyPrimaryButton(
+                    text = "Open Summaries",
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                    onClick = onOpen,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -898,10 +958,15 @@ private fun LibraryBookRow(
     effectiveSpeed: Float,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
+    onPlay: () -> Unit,
     onLongClick: () -> Unit,
     onMoreClick: () -> Unit
 ) {
     val metaLine = remember(book, effectiveSpeed) { formatBookMetaLine(book, effectiveSpeed) }
+    val audioStatusLabel = remember(book.audioState, book.sourceFileName) {
+        resolveLibraryAudioStatusLabel(book)
+    }
+    val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
 
     Surface(
         shape = shape,
@@ -962,6 +1027,30 @@ private fun LibraryBookRow(
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (audioStatusLabel != null) {
+                    Text(
+                        text = audioStatusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (book.sourceFileName.isNotBlank()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (isPlayable) {
+                IconButton(
+                    onClick = onPlay,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play"
                     )
                 }
             }
@@ -1031,8 +1120,6 @@ private fun formatBookMetaLine(book: SavedBookRecord, effectiveSpeed: Float): St
     val total = book.totalDurationSeconds
     if (total != null && total > 0.0) {
         parts.add(formatCompactDuration(adjustDurationForSpeed(total, effectiveSpeed)))
-    } else if (book.chapters.isEmpty()) {
-        parts.add("Summary only")
     }
     return parts.joinToString(" • ")
 }

@@ -243,6 +243,13 @@ fun resolveChapterDurationsForSummaries(
     return result
 }
 
+internal fun isSummaryChapterLocked(
+    chapterPositionIndex: Int,
+    highestUnlockedChapter: Int
+): Boolean {
+    return chapterPositionIndex > highestUnlockedChapter.coerceAtLeast(1)
+}
+
 @Composable
 fun SpoilerSafeSummaryCard(
     summaryText: String,
@@ -250,7 +257,9 @@ fun SpoilerSafeSummaryCard(
     onCurrentChapterChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     audioChapters: List<FinalChapter> = emptyList(),
-    listeningSpeed: Float = 1.0f
+    listeningSpeed: Float = 1.0f,
+    highestUnlockedChapter: Int = currentChapter,
+    manualControlsEnabled: Boolean = true
 ) {
     val sections = remember(summaryText) { parseChapterSummarySections(summaryText) }
     val durationMap = remember(sections, audioChapters) {
@@ -259,6 +268,8 @@ fun SpoilerSafeSummaryCard(
     val maxSectionChapter = remember(sections) {
         sections.maxOfOrNull { it.positionIndex } ?: 1
     }
+    val safeHighestUnlocked = highestUnlockedChapter.coerceAtLeast(1)
+    val visibleAnchorChapter = minOf(currentChapter.coerceAtLeast(1), safeHighestUnlocked)
     val revealedChapters = remember(summaryText) { mutableStateMapOf<Int, Boolean>() }
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -267,15 +278,15 @@ fun SpoilerSafeSummaryCard(
     if (sections.isEmpty()) return
 
     val initialPage = remember(summaryText) {
-        findSectionIndexForChapter(sections, currentChapter)
+        findSectionIndexForChapter(sections, visibleAnchorChapter)
     }
     val pagerState = rememberPagerState(
         initialPage = initialPage,
         pageCount = { sections.size }
     )
 
-    LaunchedEffect(currentChapter, sections) {
-        val targetPage = findSectionIndexForChapter(sections, currentChapter)
+    LaunchedEffect(visibleAnchorChapter, sections) {
+        val targetPage = findSectionIndexForChapter(sections, visibleAnchorChapter)
         if (pagerState.currentPage != targetPage) {
             pagerState.animateScrollToPage(targetPage)
         }
@@ -311,7 +322,11 @@ fun SpoilerSafeSummaryCard(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = "Bookmark: Ch. $currentChapter",
+                                text = when {
+                                    manualControlsEnabled -> "Bookmark: Ch. $currentChapter"
+                                    currentChapter > safeHighestUnlocked -> "Unlocked: Ch. $safeHighestUnlocked"
+                                    else -> "Ch. $currentChapter"
+                                },
                                 style = MaterialTheme.typography.titleSmall.tabular(),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -331,8 +346,9 @@ fun SpoilerSafeSummaryCard(
                         modifier = Modifier.heightIn(max = 320.dp)
                     ) {
                         sections.forEachIndexed { index, sec ->
-                            val isLockedInMenu = sec.positionIndex > currentChapter
-                            val isBookmarked = sec.positionIndex == currentChapter
+                            // product: gate locked titles strictly by highestUnlockedChapter so rewinding preserves unlocks
+                            val isLockedInMenu = isSummaryChapterLocked(sec.positionIndex, safeHighestUnlocked)
+                            val isBookmarked = sec.positionIndex == visibleAnchorChapter
                             DropdownMenuItem(
                                 text = {
                                     // product: never show titles for chapters past the bookmark in the quick-jump menu
@@ -363,7 +379,9 @@ fun SpoilerSafeSummaryCard(
                                 },
                                 onClick = {
                                     dropdownExpanded = false
-                                    onCurrentChapterChange(sec.positionIndex)
+                                    if (manualControlsEnabled) {
+                                        onCurrentChapterChange(sec.positionIndex)
+                                    }
                                     scope.launch { pagerState.animateScrollToPage(index) }
                                 }
                             )
@@ -371,32 +389,34 @@ fun SpoilerSafeSummaryCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                if (manualControlsEnabled) {
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalIconButton(
-                        onClick = { onCurrentChapterChange((currentChapter - 1).coerceAtLeast(1)) },
-                        enabled = currentChapter > 1,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = "Previous chapter"
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = {
-                            onCurrentChapterChange(
-                                (currentChapter + 1).coerceAtMost(maxOf(maxSectionChapter, currentChapter))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalIconButton(
+                            onClick = { onCurrentChapterChange((currentChapter - 1).coerceAtLeast(1)) },
+                            enabled = currentChapter > 1,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = "Previous chapter"
                             )
-                        },
-                        enabled = currentChapter < maxSectionChapter,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Next chapter"
-                        )
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                onCurrentChapterChange(
+                                    (currentChapter + 1).coerceAtMost(maxOf(maxSectionChapter, currentChapter))
+                                )
+                            },
+                            enabled = currentChapter < maxSectionChapter,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Next chapter"
+                            )
+                        }
                     }
                 }
             }
@@ -409,9 +429,9 @@ fun SpoilerSafeSummaryCard(
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val sec = sections[page]
-            val isSpoiler = sec.positionIndex > currentChapter
+            val isSpoiler = isSummaryChapterLocked(sec.positionIndex, safeHighestUnlocked)
             val isRevealed = !isSpoiler || (revealedChapters[page] == true)
-            val isCurrent = sec.positionIndex == currentChapter
+            val isCurrent = sec.positionIndex == visibleAnchorChapter
             val baseDuration = durationMap[page]
             val durationLabel = baseDuration?.let { dur ->
                 formatCompactDuration(adjustDurationForSpeed(dur, listeningSpeed))
@@ -561,7 +581,7 @@ fun SpoilerSafeSummaryCard(
                             )
                         }
 
-                        if (isSpoiler) {
+                        if (isSpoiler && manualControlsEnabled) {
                             TextButton(
                                 onClick = { onCurrentChapterChange(sec.positionIndex) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)

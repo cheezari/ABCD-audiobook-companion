@@ -2,6 +2,7 @@ package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -170,5 +171,100 @@ class AbcdAppViewModelTest {
         assertFalse(canSkipToNextChapter(chapters, positionMs = 600_000L, totalDurationMs = 0L))
         assertTrue(canSkipToNextChapter(chapters, positionMs = 700_000L, totalDurationMs = 1_200_000L))
         assertFalse(canSkipToNextChapter(chapters, positionMs = 1_200_000L, totalDurationMs = 1_200_000L))
+    }
+
+    @Test
+    fun resolveRelinkPermissionResultWarnsWhenRefusedAndReturnsNullWhenGranted() {
+        val warning = resolveRelinkPermissionResult(persistableGranted = false)
+        assertNotNull(warning)
+        assertTrue(warning!!.contains("local", ignoreCase = true))
+        assertTrue(warning.contains("file", ignoreCase = true))
+        assertNull(resolveRelinkPermissionResult(persistableGranted = true))
+    }
+
+    @Test
+    fun syncToggleDoesNotAutoAdvanceAndMatchPromptOnlyShowsWhenPlaybackAhead() {
+        val unlinked = SavedBookRecord(
+            id = "b1",
+            title = "Dune",
+            author = "Frank Herbert",
+            audioState = AUDIO_STATE_PLAYABLE,
+            lastListenedChapter = 5,
+            highestUnlockedChapter = 2,
+            syncSummariesWithPlayback = false
+        )
+
+        val reEnabled = applySyncSummariesToggle(unlinked, enabled = true)
+        assertTrue(reEnabled.syncSummariesWithPlayback)
+        assertEquals(2, reEnabled.highestUnlockedChapter)
+        assertFalse(shouldShowMatchPlaybackPrompt(unlinked))
+        assertTrue(shouldShowMatchPlaybackPrompt(reEnabled))
+
+        val matched = applyMatchSummaryToPlayback(reEnabled)
+        assertEquals(5, matched.highestUnlockedChapter)
+        assertFalse(shouldShowMatchPlaybackPrompt(matched))
+
+        val rewound = matched.copy(lastListenedChapter = 2)
+        assertEquals(5, applyMatchSummaryToPlayback(rewound).highestUnlockedChapter)
+        assertFalse(shouldShowMatchPlaybackPrompt(rewound))
+
+        val summaryOnly = reEnabled.copy(audioState = AUDIO_STATE_SUMMARY_ONLY)
+        assertFalse(shouldShowMatchPlaybackPrompt(summaryOnly))
+    }
+
+    @Test
+    fun applyBookBookmarkUpdateRespectsAudioStateAndSyncMode() {
+        val summaryOnly = SavedBookRecord(
+            id = "s1",
+            title = "Manual",
+            author = "Author",
+            audioState = AUDIO_STATE_SUMMARY_ONLY,
+            lastListenedChapter = 4,
+            highestUnlockedChapter = 4
+        )
+        val updatedSummaryOnly = applyBookBookmarkUpdate(summaryOnly, chapter = 2)
+        assertEquals(2, updatedSummaryOnly.lastListenedChapter)
+        assertEquals(2, updatedSummaryOnly.highestUnlockedChapter)
+
+        val unlinkedPlayable = summaryOnly.copy(
+            audioState = AUDIO_STATE_PLAYABLE,
+            syncSummariesWithPlayback = false,
+            lastListenedChapter = 6,
+            highestUnlockedChapter = 3
+        )
+        val updatedUnlinked = applyBookBookmarkUpdate(unlinkedPlayable, chapter = 2)
+        assertEquals(6, updatedUnlinked.lastListenedChapter)
+        assertEquals(2, updatedUnlinked.highestUnlockedChapter)
+
+        val syncedPlayable = summaryOnly.copy(
+            audioState = AUDIO_STATE_PLAYABLE,
+            syncSummariesWithPlayback = true,
+            lastListenedChapter = 3,
+            highestUnlockedChapter = 5
+        )
+        val attemptLower = applyBookBookmarkUpdate(syncedPlayable, chapter = 2)
+        assertEquals(3, attemptLower.lastListenedChapter)
+        assertEquals(5, attemptLower.highestUnlockedChapter)
+
+        val attemptHigher = applyBookBookmarkUpdate(syncedPlayable, chapter = 7)
+        assertEquals(3, attemptHigher.lastListenedChapter)
+        assertEquals(7, attemptHigher.highestUnlockedChapter)
+    }
+
+    @Test
+    fun resolveLibraryAudioStatusLabelDistinguishesPlayableMissingAndSummaryOnly() {
+        val playable = SavedBookRecord(
+            id = "p1",
+            title = "Playable",
+            author = "Author",
+            sourceFileName = "book.m4b",
+            audioState = AUDIO_STATE_PLAYABLE
+        )
+        val missing = playable.copy(audioState = AUDIO_STATE_SUMMARY_ONLY)
+        val summaryOnly = missing.copy(sourceFileName = "")
+
+        assertNull(resolveLibraryAudioStatusLabel(playable))
+        assertEquals("File missing", resolveLibraryAudioStatusLabel(missing))
+        assertEquals("Summary only", resolveLibraryAudioStatusLabel(summaryOnly))
     }
 }

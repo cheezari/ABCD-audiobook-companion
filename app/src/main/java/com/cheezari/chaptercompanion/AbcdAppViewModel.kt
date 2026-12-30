@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToLong
 
 sealed interface AppScreen {
     data object Library : AppScreen
@@ -106,6 +107,7 @@ data class AbcdUiState(
 internal const val STATE_SCREEN_TYPE = "screen_type"
 internal const val STATE_SCREEN_BOOK_ID = "screen_book_id"
 internal const val STATE_PENDING_PROBE_BOOK_ID = "pending_probe_book_id"
+internal const val STATE_PENDING_LINK_BOOK_ID = "pending_link_book_id"
 internal const val STATE_STAGED_INPUT_PATH = "staged_input_path"
 internal const val STATE_STAGED_OUTPUT_PATH = "staged_output_path"
 internal const val STATE_INJECTOR_FILE_NAME = "injector_file_name"
@@ -161,6 +163,54 @@ internal fun exitInjectorTransition(): InjectorTransition {
 
 internal fun shouldClearInjectorCacheOnColdStart(hasSavedInstanceState: Boolean): Boolean {
     return !hasSavedInstanceState
+}
+
+fun resolveRelinkPermissionResult(persistableGranted: Boolean): String? {
+    return if (persistableGranted) {
+        null
+    } else {
+        "Access cannot be saved. Pick a local audiobook file on your device."
+    }
+}
+
+internal fun applyBookBookmarkUpdate(book: SavedBookRecord, chapter: Int): SavedBookRecord {
+    val safeChapter = chapter.coerceAtLeast(1)
+    return when {
+        book.audioState != AUDIO_STATE_PLAYABLE -> book.copy(
+            lastListenedChapter = safeChapter,
+            highestUnlockedChapter = safeChapter
+        )
+        !book.syncSummariesWithPlayback -> book.copy(
+            highestUnlockedChapter = safeChapter
+        )
+        else -> book.copy(
+            highestUnlockedChapter = maxOf(
+                book.highestUnlockedChapter.coerceAtLeast(1),
+                safeChapter
+            )
+        )
+    }
+}
+
+internal fun applySyncSummariesToggle(book: SavedBookRecord, enabled: Boolean): SavedBookRecord {
+    // product: never auto-advance highestUnlockedChapter when re-enabling sync
+    return book.copy(syncSummariesWithPlayback = enabled)
+}
+
+internal fun applyMatchSummaryToPlayback(book: SavedBookRecord): SavedBookRecord {
+    val playbackChapter = book.lastListenedChapter.coerceAtLeast(1)
+    return book.copy(
+        highestUnlockedChapter = maxOf(
+            book.highestUnlockedChapter.coerceAtLeast(1),
+            playbackChapter
+        )
+    )
+}
+
+internal fun shouldShowMatchPlaybackPrompt(book: SavedBookRecord): Boolean {
+    return book.audioState == AUDIO_STATE_PLAYABLE &&
+        book.syncSummariesWithPlayback &&
+        book.lastListenedChapter.coerceAtLeast(1) > book.highestUnlockedChapter.coerceAtLeast(1)
 }
 
 internal fun resolveRestoredScreen(
@@ -438,6 +488,109 @@ class AbcdAppViewModel(
         savedStateHandle[STATE_PENDING_PROBE_BOOK_ID] = targetBookId
     }
 
+    fun prepareLinkAudioFile(bookId: String) {
+        savedStateHandle[STATE_PENDING_LINK_BOOK_ID] = bookId
+    }
+
+    fun consumePendingLinkBookId(): String? {
+        val targetId: String? = savedStateHandle[STATE_PENDING_LINK_BOOK_ID]
+        savedStateHandle[STATE_PENDING_LINK_BOOK_ID] = null
+        return targetId?.takeIf { it.isNotBlank() }
+    }
+
+    fun handleLinkAudioFilePicked(bookId: String, uri: Uri, persistableGranted: Boolean) {
+        val permissionWarning = resolveRelinkPermissionResult(persistableGranted)
+        if (permissionWarning != null) {
+            // guard: do not save a PLAYABLE URI without persistable read access
+            emitSnackbar(permissionWarning, isError = true)
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val appContext = getApplication<Application>()
+                val existingCover = _uiState.value.savedBooks
+                    .firstOrNull { it.id == bookId }
+                    ?.coverFilePath
+                    .orEmpty()
+                val (meta, coverPath) = withContext(Dispatchers.IO) {
+                    val probed = probeAudioBookMetadata(appContext, uri)
+                    val savedCover = if (existingCover.isNotBlank() && File(existingCover).exists()) {
+                        existingCover
+                    } else {
+                        saveCoverBytesToDisk(appContext, bookId, probed.coverBytes)
+                    }
+                    probed to savedCover
+                }
+
+                val nowMs = System.currentTimeMillis()
+                val uriString = uri.toString()
+                var linked = false
+                bookMutationMutex.withLock {
+                    val existing = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
+                        ?: return@withLock
+                    val durationSeconds = meta.totalDurationSeconds ?: existing.totalDurationSeconds
+                    val durationMs = durationSeconds
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                        ?.let { (it * 1_000.0).roundToLong() }
+                        ?: 0L
+                    // order: keep existing audioState during upsert so Room never emits PLAYABLE without book_files
+                    val metadataUpdated = existing.copy(
+                        title = existing.title.ifBlank {
+                            meta.title.ifBlank { meta.displayName.substringBeforeLast('.') }
+                        },
+                        author = existing.author.ifBlank { meta.author },
+                        sourceFileName = meta.displayName,
+                        sourceExtension = meta.extension,
+                        coverFilePath = coverPath.ifBlank { existing.coverFilePath },
+                        totalDurationSeconds = durationSeconds,
+                        chapters = if (existing.chapters.isEmpty() && meta.chapters.isNotEmpty()) {
+                            meta.chapters
+                        } else {
+                            existing.chapters
+                        },
+                        updatedAtMillis = nowMs
+                    )
+                    repository.upsertBook(metadataUpdated)
+                    repository.linkBookAudioFile(
+                        bookId = bookId,
+                        uri = uriString,
+                        durationMs = durationMs,
+                        updatedAtMillis = nowMs
+                    )
+                    val linkedRecord = metadataUpdated.copy(
+                        audioState = AUDIO_STATE_PLAYABLE,
+                        audioFileUri = uriString
+                    )
+                    _uiState.update { state ->
+                        val sorted = (listOf(linkedRecord) + state.savedBooks.filterNot { it.id == bookId })
+                            .sortedByDescending { it.updatedAtMillis }
+                        state.copy(savedBooks = sorted)
+                    }
+                    linked = true
+                }
+                if (linked) {
+                    val playbackSnapshot = playbackController.state.value
+                    if (playbackSnapshot.activeBookId == bookId || playbackSnapshot.missingAudioBookId == bookId) {
+                        // guard: clear unloaded missing-audio session state so Play reloads the newly linked URI
+                        playbackController.stopAndClearIfActive(bookId)
+                    }
+                    emitSnackbar("Audio file linked. Ready to play.")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                // guard: omit exception text because ContentResolver errors can include SAF URIs
+                val msg = "Could not link audio file (${t.javaClass.simpleName})."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar(msg, isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
     fun handleMetadataFilePicked(uri: Uri) {
         val targetId: String? = savedStateHandle[STATE_PENDING_PROBE_BOOK_ID]
         savedStateHandle[STATE_PENDING_PROBE_BOOK_ID] = null
@@ -634,7 +787,19 @@ class AbcdAppViewModel(
     }
 
     fun updateBookBookmark(bookId: String, chapter: Int) {
-        updateBook(bookId) { it.copy(lastListenedChapter = chapter.coerceAtLeast(1)) }
+        updateBook(bookId) { existing -> applyBookBookmarkUpdate(existing, chapter) }
+    }
+
+    fun setSyncSummariesWithPlayback(bookId: String, enabled: Boolean) {
+        updateBook(bookId, bumpTimestamp = false) { existing ->
+            applySyncSummariesToggle(existing, enabled)
+        }
+    }
+
+    fun matchSummaryBookmarkToPlayback(bookId: String) {
+        updateBook(bookId, bumpTimestamp = false) { existing ->
+            applyMatchSummaryToPlayback(existing)
+        }
     }
 
     fun updateBookSpeed(bookId: String, newSpeed: Float) {

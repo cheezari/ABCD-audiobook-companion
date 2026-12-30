@@ -1,5 +1,6 @@
 package com.cheezari.chaptercompanion
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -102,6 +103,24 @@ fun ChapterDecoderApp(
         }
     }
 
+    val linkAudioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val targetBookId = viewModel.consumePendingLinkBookId()
+        if (uri != null && targetBookId != null) {
+            val persistableGranted = try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+            viewModel.handleLinkAudioFilePicked(targetBookId, uri, persistableGranted)
+        }
+    }
+
     val injectorPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -173,6 +192,7 @@ fun ChapterDecoderApp(
                             matchCoverAccent = uiState.appSettings.matchCoverAccent,
                             isBusy = uiState.isBusy,
                             onOpenBook = { bookId -> viewModel.openBook(bookId) },
+                            onPlayBook = { bookId -> viewModel.openPlayer(bookId) },
                             onOpenChapterInjector = { targetId -> viewModel.openChapterInjector(targetId) },
                             onOpenSettings = { viewModel.openSettings() },
                             onAddFromAudiobookFile = {
@@ -208,6 +228,17 @@ fun ChapterDecoderApp(
                                 matchCoverAccent = uiState.appSettings.matchCoverAccent,
                                 isBusy = uiState.isBusy,
                                 onBack = { viewModel.navigateBackToLibrary() },
+                                onPlay = { bookId -> viewModel.openPlayer(bookId) },
+                                onLinkAudioFile = { bookId ->
+                                    viewModel.prepareLinkAudioFile(bookId)
+                                    linkAudioPickerLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onSyncSummariesChanged = { bookId, enabled ->
+                                    viewModel.setSyncSummariesWithPlayback(bookId, enabled)
+                                },
+                                onMatchSummaryToPlayback = { bookId ->
+                                    viewModel.matchSummaryBookmarkToPlayback(bookId)
+                                },
                                 onGenerateSummary = { bookId -> viewModel.generateSummary(bookId) },
                                 onSummaryChanged = { bookId, summary -> viewModel.updateBookSummary(bookId, summary) },
                                 onCopySummaryPrompt = { title, author ->

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,10 +30,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +84,10 @@ fun BookScreen(
     matchCoverAccent: Boolean,
     isBusy: Boolean,
     onBack: () -> Unit,
+    onPlay: (bookId: String) -> Unit,
+    onLinkAudioFile: (bookId: String) -> Unit,
+    onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
+    onMatchSummaryToPlayback: (bookId: String) -> Unit,
     onGenerateSummary: (bookId: String) -> Unit,
     onSummaryChanged: (bookId: String, summary: String) -> Unit,
     onCopySummaryPrompt: (title: String, author: String) -> Unit,
@@ -99,6 +107,10 @@ fun BookScreen(
     }
 
     val effectiveSpeed = resolveEffectiveSpeed(book.listeningSpeedOverride, defaultListeningSpeed)
+    val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
+    val isSyncedPlayable = isPlayable && book.syncSummariesWithPlayback
+    val hasPreviousAudioFile = book.sourceFileName.isNotBlank()
+    val showMatchPrompt = shouldShowMatchPlaybackPrompt(book)
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showActionsSheet by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
@@ -259,11 +271,94 @@ fun BookScreen(
                         }
                     }
 
+                    if (isPlayable) {
+                        BouncyPrimaryButton(
+                            text = "Play",
+                            icon = Icons.Rounded.PlayArrow,
+                            onClick = { onPlay(book.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BouncyTonalButton(
+                                text = if (hasPreviousAudioFile) "Relink file" else "Link file",
+                                icon = Icons.Rounded.FolderOpen,
+                                enabled = !isBusy,
+                                onClick = { onLinkAudioFile(book.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = if (hasPreviousAudioFile) {
+                                    "Audio file missing. Relink to continue listening."
+                                } else {
+                                    "Summary only. Link a local audio file to play."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasPreviousAudioFile) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+
                     if (isBusy) {
                         ExpressiveWaveProgress(
                             progress = 0.65f,
                             statusText = "Working on '${book.title}'..."
                         )
+                    }
+
+                    if (isPlayable) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            IslandSwitchRow(
+                                title = "Sync summaries with playback",
+                                summary = {
+                                    Text("Unlock chapters as you listen without hiding read recaps.")
+                                },
+                                checked = book.syncSummariesWithPlayback,
+                                onCheckedChange = { enabled -> onSyncSummariesChanged(book.id, enabled) },
+                                leading = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = null
+                                    )
+                                }
+                            )
+                        }
+
+                        if (showMatchPrompt) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp)
+                                ) {
+                                    Text(
+                                        text = "Playback is ahead at Chapter ${book.lastListenedChapter}.",
+                                        style = MaterialTheme.typography.bodyMedium.tabular()
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { onMatchSummaryToPlayback(book.id) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Match Chapter ${book.lastListenedChapter}")
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (book.savedSummaryText.isBlank()) {
@@ -345,7 +440,13 @@ fun BookScreen(
                         // product: render summaries through spoiler-safe viewer so unread chapters stay hidden
                         SpoilerSafeSummaryCard(
                             summaryText = book.savedSummaryText,
-                            currentChapter = book.lastListenedChapter,
+                            currentChapter = if (isSyncedPlayable) {
+                                book.lastListenedChapter
+                            } else {
+                                book.highestUnlockedChapter
+                            },
+                            highestUnlockedChapter = book.highestUnlockedChapter,
+                            manualControlsEnabled = !isSyncedPlayable,
                             onCurrentChapterChange = { ch -> onBookmarkChanged(book.id, ch) },
                             audioChapters = book.chapters,
                             listeningSpeed = effectiveSpeed
@@ -379,6 +480,25 @@ fun BookScreen(
                         .fillMaxWidth()
                         .padding(bottom = 24.dp)
                 ) {
+                    if (isPlayable) {
+                        IslandRow(
+                            title = "Play",
+                            leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                            onClick = {
+                                showActionsSheet = false
+                                onPlay(book.id)
+                            }
+                        )
+                    } else {
+                        IslandRow(
+                            title = if (hasPreviousAudioFile) "Relink file" else "Link file",
+                            leading = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                showActionsSheet = false
+                                onLinkAudioFile(book.id)
+                            }
+                        )
+                    }
                     IslandRow(
                         title = "Edit Title & Author",
                         leading = { Icon(Icons.Rounded.Edit, contentDescription = null) },

@@ -1,7 +1,9 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpoilerSafeSummaryViewerTest {
@@ -276,5 +278,18 @@ class SpoilerSafeSummaryViewerTest {
         assertEquals("Before the journey begins.", sections[0].body)
         assertEquals("Chapter 1: Departure", sections[1].heading)
         assertEquals(2, sections[1].positionIndex)
+    }
+
+    @Test
+    fun isSummaryChapterLockedUsesHighestUnlockedRatherThanRewoundLastListened() {
+        val rewoundLastListenedChapter = 2
+        val highestUnlockedChapter = 5
+
+        assertFalse(isSummaryChapterLocked(rewoundLastListenedChapter, highestUnlockedChapter))
+        assertFalse(isSummaryChapterLocked(3, highestUnlockedChapter))
+        assertFalse(isSummaryChapterLocked(5, highestUnlockedChapter))
+        assertTrue(isSummaryChapterLocked(6, highestUnlockedChapter))
+        assertFalse(isSummaryChapterLocked(1, 0))
+        assertTrue(isSummaryChapterLocked(2, 0))
     }
 }
