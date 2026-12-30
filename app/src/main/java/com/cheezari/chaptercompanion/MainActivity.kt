@@ -133,7 +133,22 @@ fun ChapterDecoderApp(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri: Uri? ->
         if (destUri != null) {
-            viewModel.handleExportDestinationSelected(destUri)
+            val hasTargetBook = (viewModel.uiState.value.currentScreen as? AppScreen.ChapterInjector)
+                ?.targetBookId != null
+            val persistableGranted = if (hasTargetBook) {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        destUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                    true
+                } catch (_: SecurityException) {
+                    false
+                }
+            } else {
+                false
+            }
+            viewModel.handleExportDestinationSelected(destUri, persistableGranted)
         }
     }
 
@@ -303,8 +318,10 @@ fun ChapterDecoderApp(
                             totalDurationSeconds = injector.totalDurationSeconds,
                             lastExportedChapters = injector.lastExportedChapters,
                             isExternalBusy = uiState.isBusy,
+                            pendingAttachExport = uiState.pendingAttachExport,
                             onBack = { viewModel.exitChapterInjector() },
                             onPickAudiobookFile = { injectorPickerLauncher.launch(arrayOf("audio/*")) },
+                            onPauseLibraryPlayback = { viewModel.pauseLibraryPlayback() },
                             onExportReady = { builtFile, chapters, ext, title, origName ->
                                 val suggestedName = viewModel.prepareExportOutput(
                                     builtFile = builtFile,
@@ -322,6 +339,8 @@ fun ChapterDecoderApp(
                                     duration = duration
                                 )
                             },
+                            onConfirmAttachExport = { viewModel.confirmAttachExportedFile() },
+                            onDismissAttachExport = { viewModel.dismissAttachExportedFile() },
                             onShowMessage = { msg -> viewModel.showMessage(msg) },
                             onFfmpegLog = { log -> viewModel.recordFfmpegLog(log) },
                             onError = { err -> viewModel.recordError(err) }

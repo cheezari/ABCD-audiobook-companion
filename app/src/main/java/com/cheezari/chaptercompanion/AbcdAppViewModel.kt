@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToLong
 
@@ -83,6 +84,15 @@ data class SnackbarMessageEvent(
     val isError: Boolean = false
 )
 
+data class PendingAttachExport(
+    val bookId: String,
+    val uriString: String,
+    val persistableGranted: Boolean,
+    val chapters: List<FinalChapter>,
+    val totalDurationSeconds: Double?,
+    val sourceExtension: String
+)
+
 data class AbcdUiState(
     val currentScreen: AppScreen,
     val appSettings: AppPreferencesState,
@@ -98,7 +108,8 @@ data class AbcdUiState(
     val downloadProgress: Float = 0f,
     val availableUpdate: AppUpdateInfo? = null,
     val showUpdateSheet: Boolean = false,
-    val injector: InjectorStagingState = InjectorStagingState()
+    val injector: InjectorStagingState = InjectorStagingState(),
+    val pendingAttachExport: PendingAttachExport? = null
 ) {
     val hasDiagnostics: Boolean
         get() = lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()
@@ -211,6 +222,29 @@ internal fun shouldShowMatchPlaybackPrompt(book: SavedBookRecord): Boolean {
     return book.audioState == AUDIO_STATE_PLAYABLE &&
         book.syncSummariesWithPlayback &&
         book.lastListenedChapter.coerceAtLeast(1) > book.highestUnlockedChapter.coerceAtLeast(1)
+}
+
+internal fun applyAttachExportedChapters(
+    existing: SavedBookRecord,
+    displayName: String,
+    chapters: List<FinalChapter>,
+    totalDurationSeconds: Double?,
+    sourceExtension: String,
+    exportRecord: ExportRecord,
+    updatedAtMillis: Long
+): SavedBookRecord {
+    val nextExtension = sourceExtension.trim().lowercase(Locale.US).ifBlank { existing.sourceExtension }
+    val nextDuration = totalDurationSeconds?.takeIf { it.isFinite() && it > 0.0 }
+        ?: existing.totalDurationSeconds
+    // product: preserve position, summaries, highestUnlockedChapter, and audioState until linkBookAudioFile commits
+    return existing.copy(
+        sourceFileName = displayName.ifBlank { existing.sourceFileName },
+        sourceExtension = nextExtension,
+        totalDurationSeconds = nextDuration,
+        chapters = chapters,
+        exportHistory = listOf(exportRecord) + existing.exportHistory,
+        updatedAtMillis = updatedAtMillis
+    )
 }
 
 internal fun resolveRestoredScreen(
@@ -433,6 +467,10 @@ class AbcdAppViewModel(
         }
     }
 
+    fun pauseLibraryPlayback() {
+        playbackController.pause()
+    }
+
     fun openSettings() {
         refreshCacheLabel()
         setScreen(AppScreen.Settings)
@@ -453,7 +491,8 @@ class AbcdAppViewModel(
         _uiState.update { state ->
             state.copy(
                 currentScreen = nextScreen,
-                injector = nextInjector
+                injector = nextInjector,
+                pendingAttachExport = null
             )
         }
     }
@@ -465,7 +504,8 @@ class AbcdAppViewModel(
         _uiState.update { state ->
             state.copy(
                 currentScreen = transition.screen,
-                injector = transition.injector
+                injector = transition.injector,
+                pendingAttachExport = null
             )
         }
         if (transition.shouldDeleteStagedCache) {
@@ -965,10 +1005,12 @@ class AbcdAppViewModel(
         return "${baseName}_Chapterized.$extension"
     }
 
-    fun handleExportDestinationSelected(destUri: Uri) {
+    fun handleExportDestinationSelected(destUri: Uri, persistableGranted: Boolean) {
         val outFile = _uiState.value.injector.stagedOutputFile
         if (outFile == null || !outFile.exists()) return
-        _uiState.update { it.copy(isBusy = true) }
+        val targetBookId = (_uiState.value.currentScreen as? AppScreen.ChapterInjector)?.targetBookId
+        val exportSnapshot = _uiState.value.injector
+        _uiState.update { it.copy(isBusy = true, pendingAttachExport = null) }
         viewModelScope.launch {
             try {
                 // order: wait for startup path pruning before deleting staged output files
@@ -984,15 +1026,133 @@ class AbcdAppViewModel(
                     stagedOutputPath = null
                 )
                 persistInjectorStaging(nextInjector)
-                _uiState.update { it.copy(injector = nextInjector) }
+                val shouldOfferAttach = targetBookId != null &&
+                    _uiState.value.savedBooks.any { it.id == targetBookId }
+                val attachRequest = if (shouldOfferAttach) {
+                    PendingAttachExport(
+                        bookId = targetBookId,
+                        uriString = destUri.toString(),
+                        persistableGranted = persistableGranted,
+                        chapters = exportSnapshot.lastExportedChapters,
+                        totalDurationSeconds = exportSnapshot.totalDurationSeconds,
+                        sourceExtension = exportSnapshot.sourceExtension
+                    )
+                } else {
+                    null
+                }
+                _uiState.update {
+                    it.copy(
+                        injector = nextInjector,
+                        pendingAttachExport = attachRequest
+                    )
+                }
                 refreshCacheLabelInternal()
                 emitSnackbar("Saved chapterized copy. Ready in Voice Audiobook Player.")
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                val msg = t.message ?: "Save failed."
+                // guard: omit exception text because ContentResolver errors can include SAF URIs
+                val msg = "Save failed (${t.javaClass.simpleName})."
                 _uiState.update { it.copy(lastErrorMessage = msg) }
-                emitSnackbar("Save error: $msg", isError = true)
+                emitSnackbar(msg, isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun dismissAttachExportedFile() {
+        _uiState.update { it.copy(pendingAttachExport = null) }
+    }
+
+    fun confirmAttachExportedFile() {
+        var pending: PendingAttachExport? = null
+        _uiState.update { state ->
+            pending = state.pendingAttachExport
+            state.copy(pendingAttachExport = null)
+        }
+        val request = pending ?: return
+        val permissionWarning = resolveRelinkPermissionResult(request.persistableGranted)
+        if (permissionWarning != null) {
+            // guard: do not save a PLAYABLE URI without persistable read access
+            emitSnackbar(permissionWarning, isError = true)
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = "") }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val appContext = getApplication<Application>()
+                val destUri = Uri.parse(request.uriString)
+                val meta = probeAudioBookMetadata(appContext, destUri)
+                val nowMs = System.currentTimeMillis()
+                var attached = false
+                bookMutationMutex.withLock {
+                    // order: read latest Room row so PlaybackService progress is never overwritten
+                    val existing = repository.loadAllBooks().firstOrNull { it.id == request.bookId }
+                        ?: return@withLock
+                    val reloadedChapters = meta.chapters.ifEmpty { request.chapters }
+                    val nextDurationSeconds = meta.totalDurationSeconds
+                        ?: request.totalDurationSeconds
+                        ?: existing.totalDurationSeconds
+                    val nextExtension = meta.extension
+                        .ifBlank { request.sourceExtension }
+                        .ifBlank { existing.sourceExtension }
+                    val exportRecord = ExportRecord(
+                        id = UUID.randomUUID().toString(),
+                        exportedAtMillis = nowMs,
+                        fileLabel = "Chapterized.$nextExtension",
+                        chapterCount = reloadedChapters.size
+                    )
+                    val metadataUpdated = applyAttachExportedChapters(
+                        existing = existing,
+                        displayName = meta.displayName,
+                        chapters = reloadedChapters,
+                        totalDurationSeconds = nextDurationSeconds,
+                        sourceExtension = nextExtension,
+                        exportRecord = exportRecord,
+                        updatedAtMillis = nowMs
+                    )
+                    val durationMs = nextDurationSeconds
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                        ?.let { (it * 1_000.0).roundToLong() }
+                        ?: 0L
+                    repository.upsertBook(metadataUpdated)
+                    repository.linkBookAudioFile(
+                        bookId = request.bookId,
+                        uri = request.uriString,
+                        durationMs = durationMs,
+                        updatedAtMillis = nowMs
+                    )
+                    val linkedRecord = metadataUpdated.copy(
+                        audioState = AUDIO_STATE_PLAYABLE,
+                        audioFileUri = request.uriString
+                    )
+                    _uiState.update { state ->
+                        val sorted = (listOf(linkedRecord) + state.savedBooks.filterNot { it.id == request.bookId })
+                            .sortedByDescending { it.updatedAtMillis }
+                        state.copy(savedBooks = sorted)
+                    }
+                    attached = true
+                }
+                if (attached) {
+                    val playbackSnapshot = playbackController.state.value
+                    if (playbackSnapshot.activeBookId == request.bookId ||
+                        playbackSnapshot.missingAudioBookId == request.bookId
+                    ) {
+                        // guard: clear active playback state so Play reloads the newly attached SAF URI
+                        playbackController.stopAndClearIfActive(request.bookId)
+                    }
+                    emitSnackbar("Attached exported file and updated chapters.")
+                    clearInjectorAndNavigate(AppScreen.Book(request.bookId))
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                // guard: omit exception text because ContentResolver errors can include SAF URIs
+                val msg = "Could not attach exported file (${t.javaClass.simpleName})."
+                _uiState.update { it.copy(lastErrorMessage = msg) }
+                emitSnackbar(msg, isError = true)
             } finally {
                 _uiState.update { it.copy(isBusy = false) }
             }
@@ -1250,7 +1410,13 @@ class AbcdAppViewModel(
         val cleared = InjectorStagingState()
         persistScreen(destination)
         persistInjectorStaging(cleared)
-        _uiState.update { it.copy(currentScreen = destination, injector = cleared) }
+        _uiState.update {
+            it.copy(
+                currentScreen = destination,
+                injector = cleared,
+                pendingAttachExport = null
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             clearEphemeralInjectorCache(getApplication())
             refreshCacheLabelInternal()

@@ -1,12 +1,18 @@
 package com.cheezari.chaptercompanion
 
+import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,16 +21,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,14 +51,19 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,15 +71,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private val CHAPTER_PRESET_OPTIONS = listOf(
     "Intro",
@@ -72,6 +111,7 @@ private val CHAPTER_PRESET_OPTIONS = listOf(
 
 private val NOISE_PRESETS = listOf(-30, -25, -20, -15)
 private val SILENCE_PRESETS = listOf(1, 2, 3, 5)
+private const val PREVIEW_POLL_INTERVAL_MS = 200L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,22 +126,29 @@ fun ChapterInjectorScreen(
     totalDurationSeconds: Double?,
     lastExportedChapters: List<FinalChapter>,
     isExternalBusy: Boolean,
+    pendingAttachExport: PendingAttachExport?,
     onBack: () -> Unit,
     onPickAudiobookFile: () -> Unit,
+    onPauseLibraryPlayback: () -> Unit,
     onExportReady: (File, List<FinalChapter>, String, String, String) -> Unit,
     onSaveChaptersToLibrary: (List<FinalChapter>, Double?) -> Unit,
+    onConfirmAttachExport: () -> Unit,
+    onDismissAttachExport: () -> Unit,
     onShowMessage: (String) -> Unit,
     onFfmpegLog: (String) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val pauseIdGen = remember { AtomicLong(20_000L) }
 
     var noiseDb by remember(defaultNoiseDb) { mutableIntStateOf(defaultNoiseDb) }
     var silenceSec by remember(defaultSilenceSec) { mutableIntStateOf(defaultSilenceSec) }
-    var pauses by remember(stagedFile) { mutableStateOf<List<SilencePause>>(emptyList()) }
+    var reviewState by remember(stagedFile) { mutableStateOf(ChapterFlagReviewState(emptyList(), 0)) }
+    var pauseMetaById by remember(stagedFile) { mutableStateOf<Map<Long, SilencePause>>(emptyMap()) }
+    var showListView by remember(stagedFile) { mutableStateOf(false) }
 
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showAddBreakSheet by remember { mutableStateOf(false) }
@@ -113,8 +160,104 @@ fun ChapterInjectorScreen(
     var progressLabel by remember { mutableStateOf("") }
     val busy = isWorking || isExternalBusy
 
-    val previewChapters = remember(pauses, totalDurationSeconds) {
-        computeFinalChaptersWithDurations(pauses, totalDurationSeconds)
+    val previewPlayer = remember(stagedFile) {
+        val file = stagedFile?.takeIf { it.isFile }
+        if (file == null) {
+            null
+        } else {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                prepare()
+            }
+        }
+    }
+    var isPreviewPlaying by remember(previewPlayer) { mutableStateOf(false) }
+    var previewPositionMs by remember(previewPlayer) { mutableLongStateOf(0L) }
+    var previewDurationMs by remember(previewPlayer) { mutableLongStateOf(0L) }
+
+    // product: release screen-scoped preview ExoPlayer on exit or file swap so staged audio never leaks
+    DisposableEffect(stagedFile, previewPlayer) {
+        val player = previewPlayer
+        val listener = if (player != null) {
+            object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    isPreviewPlaying = isPlaying
+                    previewPositionMs = player.currentPosition.coerceAtLeast(0L)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val dur = player.duration
+                    if (dur != C.TIME_UNSET && dur > 0L) {
+                        previewDurationMs = dur
+                    }
+                    previewPositionMs = player.currentPosition.coerceAtLeast(0L)
+                }
+            }.also { player.addListener(it) }
+        } else {
+            null
+        }
+        onDispose {
+            if (player != null) {
+                if (listener != null) player.removeListener(listener)
+                player.release()
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, previewPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                previewPlayer?.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(previewPlayer, isPreviewPlaying) {
+        val player = previewPlayer ?: return@LaunchedEffect
+        while (isPreviewPlaying) {
+            previewPositionMs = player.currentPosition.coerceAtLeast(0L)
+            val dur = player.duration
+            if (dur != C.TIME_UNSET && dur > 0L) {
+                previewDurationMs = dur
+            }
+            delay(PREVIEW_POLL_INTERVAL_MS)
+        }
+    }
+
+    val pauses = remember(reviewState, pauseMetaById) {
+        reviewState.flags.sortedBy { it.startSeconds }.map { flag ->
+            val meta = pauseMetaById[flag.id]
+            val isSelected = flag.status != FlagReviewStatus.REJECTED
+            if (meta != null) {
+                meta.copy(
+                    startSeconds = flag.startSeconds,
+                    isSelected = isSelected
+                )
+            } else {
+                SilencePause(
+                    id = flag.id,
+                    startSeconds = flag.startSeconds,
+                    silenceDurationSeconds = null,
+                    isSelected = isSelected,
+                    presetOption = "[Custom Freetext]",
+                    customTitle = flag.title
+                )
+            }
+        }
+    }
+
+    val effectiveDurationMs = previewDurationMs.takeIf { it > 0L }
+        ?: totalDurationSeconds?.takeIf { it.isFinite() && it > 0.0 }?.let { (it * 1_000.0).roundToLong() }
+        ?: 0L
+    val effectiveDurationSeconds = effectiveDurationMs.takeIf { it > 0L }?.let { it / 1_000.0 }
+        ?: totalDurationSeconds
+
+    val previewChapters = remember(pauses, effectiveDurationSeconds) {
+        computeFinalChaptersWithDurations(pauses, effectiveDurationSeconds)
     }
     val selectedPauseLabels = remember(pauses) {
         val sortedSelected = pauses.filter { it.isSelected }.sortedBy { it.startSeconds }
@@ -122,7 +265,70 @@ fun ChapterInjectorScreen(
         sortedSelected.zip(computed).associate { (pause, ch) -> pause.id to ch.title }
     }
 
-    fun sortPauses(list: List<SilencePause>) = list.sortedBy { it.startSeconds }
+    val activeFlag = reviewState.flags.getOrNull(reviewState.activeIndex)
+
+    fun seekPreviewToMs(positionMs: Long) {
+        val clamped = if (effectiveDurationMs > 0L) {
+            positionMs.coerceIn(0L, effectiveDurationMs)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        previewPositionMs = clamped
+        previewPlayer?.seekTo(clamped)
+    }
+
+    fun seekToFlagPreRoll(flag: ChapterFlagItem) {
+        seekPreviewToMs(computePreRollPositionMs(flag.startSeconds))
+    }
+
+    fun togglePreviewPlayPause() {
+        val player = previewPlayer ?: return
+        if (player.isPlaying || player.playWhenReady) {
+            player.pause()
+        } else {
+            onPauseLibraryPlayback()
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+                previewPositionMs = 0L
+            }
+            player.play()
+        }
+    }
+
+    fun selectFlagAt(index: Int) {
+        if (index !in reviewState.flags.indices) return
+        reviewState = reviewState.copy(activeIndex = index)
+        seekToFlagPreRoll(reviewState.flags[index])
+    }
+
+    fun applyReviewDecision(approved: Boolean) {
+        val previous = reviewState
+        val next = if (approved) approveActiveFlag(previous) else rejectActiveFlag(previous)
+        reviewState = next
+        if (next.activeIndex != previous.activeIndex) {
+            next.flags.getOrNull(next.activeIndex)?.let { seekToFlagPreRoll(it) }
+        }
+    }
+
+    fun nudgeCurrentFlag(deltaSeconds: Double) {
+        val next = nudgeActiveFlag(reviewState, deltaSeconds, effectiveDurationSeconds)
+        reviewState = next
+        next.flags.getOrNull(next.activeIndex)?.let { seekToFlagPreRoll(it) }
+    }
+
+    fun addBreakAtCurrentPosition() {
+        val newId = pauseIdGen.getAndIncrement()
+        val livePosMs = previewPlayer?.currentPosition?.coerceAtLeast(0L) ?: previewPositionMs.coerceAtLeast(0L)
+        val seconds = livePosMs / 1_000.0
+        val nextNum = reviewState.flags.count { it.status != FlagReviewStatus.REJECTED } + 1
+        reviewState = addFlagAt(
+            state = reviewState,
+            id = newId,
+            seconds = seconds,
+            title = "Chapter $nextNum"
+        )
+        onShowMessage("Added break at ${formatHms(seconds)}.")
+    }
 
     fun runDetection() {
         val input = stagedFile
@@ -130,6 +336,7 @@ fun ChapterInjectorScreen(
             onShowMessage("Select an audiobook file first.")
             return
         }
+        previewPlayer?.pause()
         isWorking = true
         progressValue = 0.25f
         progressLabel = "Scanning silences ($noiseDb dB, ${silenceSec}s)..."
@@ -154,8 +361,11 @@ fun ChapterInjectorScreen(
                         presetOption = preset
                     )
                 }
-                pauses = sortPauses(mapped + manualOnes)
-                onShowMessage("Found ${mapped.size} pauses. Tap a row to edit.")
+                val combined = (mapped + manualOnes).sortedBy { it.startSeconds }
+                pauseMetaById = combined.associateBy { it.id }
+                reviewState = fromSilencePauses(combined)
+                reviewState.flags.getOrNull(reviewState.activeIndex)?.let { seekToFlagPreRoll(it) }
+                onShowMessage("Found ${mapped.size} pauses. Review flags below.")
             } catch (t: Throwable) {
                 val msg = t.message ?: "Detection failed"
                 onError(msg)
@@ -174,6 +384,7 @@ fun ChapterInjectorScreen(
             onShowMessage("Select at least one chapter marker before exporting.")
             return
         }
+        previewPlayer?.pause()
         isWorking = true
         progressValue = 0.35f
         progressLabel = "Injecting chapters without re-encoding..."
@@ -187,7 +398,7 @@ fun ChapterInjectorScreen(
                     bookTitle = bookTitle.trim(),
                     bookAuthor = bookAuthor.trim(),
                     chapters = previewChapters,
-                    totalDurationSeconds = totalDurationSeconds
+                    totalDurationSeconds = effectiveDurationSeconds
                 )
                 onFfmpegLog(log)
                 onExportReady(
@@ -297,7 +508,7 @@ fun ChapterInjectorScreen(
                         )
 
                         if (stagedFile != null) {
-                            val durLabel = totalDurationSeconds?.takeIf { it > 0.0 }?.let {
+                            val durLabel = effectiveDurationSeconds?.takeIf { it > 0.0 }?.let {
                                 " • ${formatCompactDuration(it)}"
                             }.orEmpty()
                             Text(
@@ -338,7 +549,7 @@ fun ChapterInjectorScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    onSaveChaptersToLibrary(lastExportedChapters, totalDurationSeconds)
+                                    onSaveChaptersToLibrary(lastExportedChapters, effectiveDurationSeconds)
                                 }
                             ) {
                                 Text("Save")
@@ -370,6 +581,282 @@ fun ChapterInjectorScreen(
             }
 
             if (stagedFile != null) {
+                item(key = "audio_preview") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Audio Preview",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    val totalText = effectiveDurationMs.takeIf { it > 0L }?.let {
+                                        " / ${formatHms(it / 1_000.0)}"
+                                    }.orEmpty()
+                                    Text(
+                                        text = "${formatHms(previewPositionMs / 1_000.0)}$totalText",
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { togglePreviewPlayPause() },
+                                    enabled = previewPlayer != null && !busy,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPreviewPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPreviewPlaying) "Pause preview" else "Play preview"
+                                    )
+                                }
+                            }
+
+                            FlagProgressBar(
+                                positionMs = previewPositionMs,
+                                durationMs = effectiveDurationMs,
+                                flags = reviewState.flags,
+                                activeIndex = reviewState.activeIndex,
+                                enabled = previewPlayer != null && !busy && effectiveDurationMs > 0L,
+                                onSeekTo = { seekPreviewToMs(it) },
+                                onSelectFlag = { selectFlagAt(it) }
+                            )
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = { addBreakAtCurrentPosition() },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.BookmarkAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Add break here",
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                                FilterChip(
+                                    selected = showListView,
+                                    onClick = { showListView = !showListView },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    label = { Text("List view") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeFlag != null) {
+                item(key = "active_flag_review") {
+                    val activeLabel = selectedPauseLabels[activeFlag.id] ?: activeFlag.title
+                    val (statusLabel, statusIcon, statusContainer, statusContent) = when (activeFlag.status) {
+                        FlagReviewStatus.APPROVED -> Quad(
+                            "Approved",
+                            Icons.Rounded.CheckCircle,
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        FlagReviewStatus.REJECTED -> Quad(
+                            "Rejected",
+                            Icons.Rounded.Cancel,
+                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlagReviewStatus.UNREVIEWED -> Quad(
+                            "Unreviewed",
+                            Icons.Rounded.Schedule,
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Flag ${reviewState.activeIndex + 1} of ${reviewState.flags.size}",
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = statusContainer,
+                                    contentColor = statusContent
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = statusIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = activeLabel,
+                                    style = MaterialTheme.typography.titleLarge.bookText(),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        editingPause = pauses.firstOrNull { it.id == activeFlag.id }
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit active flag"
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = { selectFlagAt(reviewState.activeIndex - 1) },
+                                    enabled = !busy && reviewState.activeIndex > 0,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipPrevious,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Prev Flag", modifier = Modifier.padding(start = 4.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = { selectFlagAt(reviewState.activeIndex + 1) },
+                                    enabled = !busy && reviewState.activeIndex < reviewState.flags.lastIndex,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("Next Flag", modifier = Modifier.padding(end = 4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { nudgeCurrentFlag(-1.0) },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("-1s", style = MaterialTheme.typography.labelLarge.tabular())
+                                }
+                                Text(
+                                    text = formatHms(activeFlag.startSeconds),
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = { nudgeCurrentFlag(1.0) },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("+1s", style = MaterialTheme.typography.labelLarge.tabular())
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = { applyReviewDecision(approved = false) },
+                                    enabled = !busy,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text("Reject", modifier = Modifier.padding(start = 6.dp))
+                                }
+                                BouncyPrimaryButton(
+                                    text = "Approve",
+                                    icon = Icons.Rounded.Check,
+                                    enabled = !busy,
+                                    onClick = { applyReviewDecision(approved = true) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (stagedFile != null && showListView) {
                 item(key = "markers_header") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -405,68 +892,86 @@ fun ChapterInjectorScreen(
                         }
                     }
                 }
-            }
 
-            if (pauses.isNotEmpty()) {
-                item(key = "marker_list") {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        pauses.forEachIndexed { index, pause ->
-                            val shape = segmentedShape(index = index, count = pauses.size)
-                            val computedTitle = selectedPauseLabels[pause.id] ?: "Skipped"
-                            val durationTag = pause.silenceDurationSeconds?.let {
-                                String.format(Locale.US, "%.1fs", it)
-                            } ?: "manual"
+                if (pauses.isNotEmpty()) {
+                    item(key = "marker_list") {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            pauses.forEachIndexed { index, pause ->
+                                val flag = reviewState.flags.firstOrNull { it.id == pause.id }
+                                val shape = segmentedShape(index = index, count = pauses.size)
+                                val computedTitle = selectedPauseLabels[pause.id] ?: "Skipped"
+                                val durationTag = pause.silenceDurationSeconds?.let {
+                                    String.format(Locale.US, "%.1fs", it)
+                                } ?: "manual"
+                                val statusTag = when (flag?.status) {
+                                    FlagReviewStatus.APPROVED -> "Approved"
+                                    FlagReviewStatus.REJECTED -> "Rejected"
+                                    else -> "Unreviewed"
+                                }
+                                val isActive = activeFlag?.id == pause.id
 
-                            Surface(
-                                shape = shape,
-                                color = if (pause.isSelected) {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(shape)
-                                    .clickable { editingPause = pause }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(
-                                        start = 6.dp,
-                                        end = 14.dp,
-                                        top = 8.dp,
-                                        bottom = 8.dp
-                                    )
-                                ) {
-                                    Checkbox(
-                                        checked = pause.isSelected,
-                                        onCheckedChange = { checked ->
-                                            pauses = pauses.map { item ->
-                                                if (item.id == pause.id) item.copy(isSelected = checked) else item
-                                            }
+                                Surface(
+                                    shape = shape,
+                                    color = when {
+                                        isActive -> MaterialTheme.colorScheme.secondaryContainer
+                                        pause.isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shape)
+                                        .clickable {
+                                            val flagIndex = reviewState.flags.indexOfFirst { it.id == pause.id }
+                                            if (flagIndex >= 0) selectFlagAt(flagIndex)
+                                            editingPause = pause
                                         }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = computedTitle,
-                                            style = if (pause.isSelected) {
-                                                MaterialTheme.typography.titleMedium.bookText()
-                                            } else {
-                                                MaterialTheme.typography.titleMedium
-                                            },
-                                            color = if (pause.isSelected) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(
+                                            start = 6.dp,
+                                            end = 14.dp,
+                                            top = 8.dp,
+                                            bottom = 8.dp
                                         )
-                                        Text(
-                                            text = "${formatHms(pause.startSeconds)} • $durationTag",
-                                            style = MaterialTheme.typography.bodySmall.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ) {
+                                        Checkbox(
+                                            checked = pause.isSelected,
+                                            onCheckedChange = { checked ->
+                                                val nextStatus = if (checked) {
+                                                    FlagReviewStatus.APPROVED
+                                                } else {
+                                                    FlagReviewStatus.REJECTED
+                                                }
+                                                reviewState = reviewState.copy(
+                                                    flags = reviewState.flags.map { item ->
+                                                        if (item.id == pause.id) item.copy(status = nextStatus) else item
+                                                    }
+                                                )
+                                            }
                                         )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = computedTitle,
+                                                style = if (pause.isSelected) {
+                                                    MaterialTheme.typography.titleMedium.bookText()
+                                                } else {
+                                                    MaterialTheme.typography.titleMedium
+                                                },
+                                                color = if (pause.isSelected) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${formatHms(pause.startSeconds)} • $durationTag • $statusTag",
+                                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -475,6 +980,28 @@ fun ChapterInjectorScreen(
                 }
             }
         }
+    }
+
+    if (pendingAttachExport != null) {
+        AlertDialog(
+            onDismissRequest = onDismissAttachExport,
+            title = { Text("Attach exported file to book?") },
+            text = {
+                Text(
+                    "Links the new file and reloads chapters while keeping your position, summaries, unlocked chapters, listening history, and Hardcover link."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmAttachExport) {
+                    Text("Attach")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissAttachExport) {
+                    Text("Not now")
+                }
+            }
+        )
     }
 
     if (showOptionsSheet) {
@@ -602,14 +1129,21 @@ fun ChapterInjectorScreen(
                     onClick = {
                         val parsed = parseTimestampInput(manualBreakInput)
                         if (parsed != null) {
-                            pauses = sortPauses(
-                                pauses + SilencePause(
-                                    id = pauseIdGen.getAndIncrement(),
-                                    startSeconds = parsed,
-                                    silenceDurationSeconds = null,
-                                    isSelected = true,
-                                    presetOption = "[Sequential Chapter]"
-                                )
+                            val newId = pauseIdGen.getAndIncrement()
+                            val newPause = SilencePause(
+                                id = newId,
+                                startSeconds = parsed,
+                                silenceDurationSeconds = null,
+                                isSelected = true,
+                                presetOption = "[Sequential Chapter]"
+                            )
+                            val nextNum = reviewState.flags.count { it.status != FlagReviewStatus.REJECTED } + 1
+                            pauseMetaById = pauseMetaById + (newId to newPause)
+                            reviewState = addFlagAt(
+                                state = reviewState,
+                                id = newId,
+                                seconds = parsed,
+                                title = "Chapter $nextNum"
                             )
                             manualBreakInput = ""
                             showAddBreakSheet = false
@@ -660,7 +1194,11 @@ fun ChapterInjectorScreen(
                     )
                     FilledTonalIconButton(
                         onClick = {
-                            current = current.copy(startSeconds = current.startSeconds + 1.0)
+                            val maxSec = effectiveDurationSeconds?.takeIf { it.isFinite() && it > 0.0 }
+                            val next = current.startSeconds + 1.0
+                            current = current.copy(
+                                startSeconds = if (maxSec != null) next.coerceAtMost(maxSec) else next
+                            )
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -706,11 +1244,22 @@ fun ChapterInjectorScreen(
                 BouncyPrimaryButton(
                     text = "Save Marker",
                     onClick = {
-                        pauses = sortPauses(
-                            pauses.map { item ->
-                                if (item.id == current.id) current else item
+                        pauseMetaById = pauseMetaById + (current.id to current)
+                        val updatedFlags = reviewState.flags.map { flag ->
+                            if (flag.id == current.id) {
+                                val nextTitle = when (current.presetOption) {
+                                    "[Custom Freetext]" -> current.customTitle.trim().ifBlank { flag.title }
+                                    "[Sequential Chapter]" -> flag.title
+                                    else -> current.presetOption
+                                }
+                                flag.copy(startSeconds = current.startSeconds, title = nextTitle)
+                            } else {
+                                flag
                             }
-                        )
+                        }.sortedBy { it.startSeconds }
+                        val nextActive = updatedFlags.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+                        reviewState = ChapterFlagReviewState(flags = updatedFlags, activeIndex = nextActive)
+                        updatedFlags.getOrNull(nextActive)?.let { seekToFlagPreRoll(it) }
                         editingPause = null
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -719,3 +1268,107 @@ fun ChapterInjectorScreen(
         }
     }
 }
+
+@Composable
+private fun FlagProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    flags: List<ChapterFlagItem>,
+    activeIndex: Int,
+    enabled: Boolean,
+    onSeekTo: (Long) -> Unit,
+    onSelectFlag: (Int) -> Unit
+) {
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableFloatStateOf(0f) }
+    val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
+    val displayPos = if (isScrubbing) scrubMs else positionMs.coerceIn(0L, durationMs.coerceAtLeast(0L)).toFloat()
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val approvedColor = MaterialTheme.colorScheme.tertiary
+    val unreviewedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val rejectedColor = MaterialTheme.colorScheme.outlineVariant
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (flags.isNotEmpty() && durationMs > 0L) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 10.dp)
+                    .pointerInput(flags, durationMs) {
+                        detectTapGestures { offset ->
+                            if (size.width <= 0) return@detectTapGestures
+                            val tapThresholdPx = 24.dp.toPx()
+                            val hitIndex = flags.indices.minByOrNull { idx ->
+                                val fraction = (flags[idx].startSeconds * 1_000.0 / durationMs).toFloat().coerceIn(0f, 1f)
+                                abs(offset.x - fraction * size.width)
+                            }
+                            if (hitIndex != null) {
+                                val fraction = (flags[hitIndex].startSeconds * 1_000.0 / durationMs).toFloat().coerceIn(0f, 1f)
+                                if (abs(offset.x - fraction * size.width) <= tapThresholdPx) {
+                                    onSelectFlag(hitIndex)
+                                }
+                            }
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val baselineY = size.height
+                    flags.forEachIndexed { idx, flag ->
+                        val fraction = (flag.startSeconds * 1_000.0 / durationMs).toFloat().coerceIn(0f, 1f)
+                        val x = fraction * size.width
+                        val isActive = idx == activeIndex
+                        val markerColor = when {
+                            isActive -> primaryColor
+                            flag.status == FlagReviewStatus.APPROVED -> approvedColor
+                            flag.status == FlagReviewStatus.REJECTED -> rejectedColor
+                            else -> unreviewedColor
+                        }
+                        val barWidth = if (isActive) 4.dp.toPx() else 2.5.dp.toPx()
+                        val barHeight = when {
+                            isActive -> 22.dp.toPx()
+                            flag.status == FlagReviewStatus.REJECTED -> 10.dp.toPx()
+                            else -> 18.dp.toPx()
+                        }
+                        drawRoundRect(
+                            color = markerColor,
+                            topLeft = Offset(x - barWidth / 2f, baselineY - barHeight),
+                            size = Size(barWidth, barHeight),
+                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                        )
+                        if (isActive) {
+                            drawCircle(
+                                color = primaryColor,
+                                radius = 4.dp.toPx(),
+                                center = Offset(x, baselineY - barHeight - 6.dp.toPx())
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Slider(
+            value = displayPos.coerceIn(0f, safeDuration),
+            onValueChange = { value ->
+                isScrubbing = true
+                scrubMs = value
+            },
+            onValueChangeFinished = {
+                isScrubbing = false
+                onSeekTo(scrubMs.roundToLong())
+            },
+            valueRange = 0f..safeDuration,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
