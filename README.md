@@ -39,7 +39,7 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 - **Clean Material 3 library:** Search by title or author, swipe to mark books Read or remove them, and enjoy cover-tinted themes.
 - **Backups and in-app updates:** Export or restore your library as JSON and check for updates inside Settings.
 
-### In Progress (Up Next — Phase 1)
+### In Progress (In Testing — Phase 1)
 
 - Built-in local audiobook player (`MP3`, `M4B`, `M4A`, `OGG`, `OPUS`) with lock-screen and Bluetooth controls.
 - Automatic summary unlocking as you listen, with a per-book unlink toggle.
@@ -51,7 +51,7 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 | Phase | Focus | Status | What Listeners Get |
 | --- | --- | --- | --- |
 | **Phase 0** | Foundation & Safety | Complete | Safer backups, redacted diagnostics, better AI/export guards, and Room storage. |
-| **Phase 1** | Core Player & Synced Summaries | Next | Built-in playback, synced/unlinkable summaries, relink flow, and audio flag review. |
+| **Phase 1** | Core Player & Synced Summaries | In Testing | Built-in playback, synced/unlinkable summaries, relink flow, and audio flag review. |
 | **Phase 2** | Hardcover Sync | Planned | Automatic percentage-based progress sync with remote-first conflict prompts. |
 | **Phase 3** | Folder Scan & Multi-File MP3 | Planned | Automatic folder discovery and seamless playback across multi-file MP3 books. |
 | **Phase 4** | Android Auto | Planned | Car controls and book-only browsing without leaking locked chapter titles. |

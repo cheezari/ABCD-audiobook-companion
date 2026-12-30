@@ -8,6 +8,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
 - **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, relink flow, and flag-based Chapter Injector review.
+- **Status:** Implementation and automated checks are complete on `feat/phase-1-core-player` (`a56ccc0`), awaiting Pixel 8 Pro testing notes before merging into `main`.
 - **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
 
 ## Next

@@ -2,6 +2,12 @@
 
 Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
 
+## 2026-12-30 — Media3 `1.6.1` `PlaybackService` and isolated Chapter Injector preview
+
+- **Decision:** Use Jetpack Media3 `1.6.1` (`PlaybackService` extending `MediaLibraryService`) with `Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING` for library playback, gate custom and media-item commands to ABCD's own package and UID, keep Chapter Injector audio preview on a screen-scoped `ExoPlayer` (pausing library playback on play), and drive spoiler gating strictly from monotonic `highestUnlockedChapter` (never auto-advancing on load or sync toggle).
+- **Reason:** Keeps background, lock-screen, and Bluetooth playback ready for Phase 4 Android Auto, isolates temporary staged injector audio from library playback state, and prevents untrusted callers or sync toggles from corrupting bookmarks or leaking spoilers.
+- **What we rejected:** Routing temporary Chapter Injector files through `PlaybackService`, auto-advancing `highestUnlockedChapter` on load or sync toggle, and exposing item-mutation commands on an exported service without caller checks.
+
 ## 2026-12-30 — Room `2.8.5` with KSP `2.3.16` and backup-excluded secrets prefs
 
 - **Decision:** Add Room `2.8.5` with KSP `2.3.16` (no `org.jetbrains.kotlin.android` or `kapt`) on AGP `9.5.3` built-in Kotlin, isolate `openRouterApiKey` in `abcd_secrets.xml` excluded from both Android backup XML files, and add test-only `org.json:json:20240303` for JVM unit tests.
