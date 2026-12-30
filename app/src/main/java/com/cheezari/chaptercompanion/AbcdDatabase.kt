@@ -170,7 +170,9 @@ data class BookWithDetails(
     @Relation(parentColumn = "id", entityColumn = "bookId")
     val chapters: List<BookChapterEntity>,
     @Relation(parentColumn = "id", entityColumn = "bookId")
-    val exportHistory: List<ExportRecordEntity>
+    val exportHistory: List<ExportRecordEntity>,
+    @Relation(parentColumn = "id", entityColumn = "bookId")
+    val files: List<BookFileEntity> = emptyList()
 )
 
 fun SavedBookRecord.toBookEntity(): BookEntity {
@@ -237,7 +239,8 @@ fun SavedBookRecord.toExportRecordEntities(): List<ExportRecordEntity> {
 fun toSavedBookRecord(
     book: BookEntity,
     chapters: List<BookChapterEntity>,
-    exportHistory: List<ExportRecordEntity>
+    exportHistory: List<ExportRecordEntity>,
+    files: List<BookFileEntity> = emptyList()
 ): SavedBookRecord {
     val safeAudioState = if (book.audioState == AUDIO_STATE_PLAYABLE) {
         AUDIO_STATE_PLAYABLE
@@ -281,7 +284,8 @@ fun toSavedBookRecord(
         audioState = safeAudioState,
         currentPositionMs = book.currentPositionMs.coerceAtLeast(0L),
         highestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1),
-        syncSummariesWithPlayback = book.syncSummariesWithPlayback
+        syncSummariesWithPlayback = book.syncSummariesWithPlayback,
+        audioFileUri = files.minByOrNull { it.orderIndex }?.uri
     )
 }
 
@@ -309,6 +313,62 @@ interface LibraryDao {
 
     @Query("DELETE FROM export_records WHERE bookId = :bookId")
     suspend fun deleteExportRecordsForBook(bookId: String)
+
+    @Query("SELECT * FROM book_files WHERE bookId = :bookId ORDER BY orderIndex ASC")
+    suspend fun getFilesForBook(bookId: String): List<BookFileEntity>
+
+    @Query("DELETE FROM book_files WHERE bookId = :bookId")
+    suspend fun deleteFilesForBook(bookId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFiles(files: List<BookFileEntity>)
+
+    // platform: replace child rows inside a transaction so parent ON DELETE CASCADE never fires
+    @Transaction
+    suspend fun replaceFilesForBook(bookId: String, files: List<BookFileEntity>) {
+        deleteFilesForBook(bookId)
+        if (files.isNotEmpty()) {
+            insertFiles(files)
+        }
+    }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertListeningEvent(event: ListeningEventEntity)
+
+    @Query("SELECT * FROM listening_events WHERE bookId = :bookId ORDER BY timestampMs DESC LIMIT :limit")
+    suspend fun getListeningEventsForBook(bookId: String, limit: Int): List<ListeningEventEntity>
+
+    @Query(
+        """
+        UPDATE books
+        SET currentPositionMs = :currentPositionMs,
+            lastListenedChapter = :lastListenedChapter,
+            highestUnlockedChapter = :highestUnlockedChapter,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updatePlaybackState(
+        bookId: String,
+        currentPositionMs: Long,
+        lastListenedChapter: Int,
+        highestUnlockedChapter: Int,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET audioState = :audioState,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateAudioState(
+        bookId: String,
+        audioState: String,
+        updatedAtMillis: Long
+    )
 
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: String)

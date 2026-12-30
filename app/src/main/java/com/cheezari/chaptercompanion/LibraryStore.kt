@@ -59,9 +59,11 @@ data class SavedBookRecord(
     val audioState: String = AUDIO_STATE_SUMMARY_ONLY,
     val currentPositionMs: Long = 0L,
     val highestUnlockedChapter: Int = lastListenedChapter,
-    val syncSummariesWithPlayback: Boolean = true
+    val syncSummariesWithPlayback: Boolean = true,
+    val audioFileUri: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
+        // product: exclude audioFileUri because SAF URIs are device-specific and not portable across backups
         put("id", id)
         put("title", title)
         put("author", author)

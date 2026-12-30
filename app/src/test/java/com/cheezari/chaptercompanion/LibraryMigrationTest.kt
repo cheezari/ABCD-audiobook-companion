@@ -253,4 +253,37 @@ class LibraryMigrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun toJsonExcludesDeviceSpecificAudioFileUri() {
+        val record = SavedBookRecord(
+            id = "book-1",
+            title = "Dune",
+            author = "Frank Herbert",
+            audioState = AUDIO_STATE_PLAYABLE,
+            audioFileUri = "content://com.android.externalstorage.documents/document/primary%3AAudiobooks%2Fdune.m4b"
+        )
+        val json = record.toJson()
+        assertFalse(json.has("audioFileUri"))
+        assertEquals(AUDIO_STATE_PLAYABLE, json.getString("audioState"))
+    }
+
+    @Test
+    fun toSavedBookRecordMapsFirstBookFileUriAndPreservesStateWhenMissing() {
+        val book = SavedBookRecord(
+            id = "book-2",
+            title = "Foundation",
+            author = "Isaac Asimov",
+            audioState = AUDIO_STATE_PLAYABLE,
+            savedSummaryText = "Chapter 1: The Psychohistorians",
+            highestUnlockedChapter = 3
+        ).toBookEntity()
+        val file = BookFileEntity("book-2_file_0", "book-2", "content://uri/f.mp3", 0, 60_000L)
+        val linked = toSavedBookRecord(book, emptyList(), emptyList(), listOf(file))
+        assertEquals("content://uri/f.mp3", linked.audioFileUri)
+        val missing = toSavedBookRecord(book.copy(audioState = AUDIO_STATE_SUMMARY_ONLY), emptyList(), emptyList(), emptyList())
+        assertNull(missing.audioFileUri)
+        assertEquals("Chapter 1: The Psychohistorians", missing.savedSummaryText)
+        assertEquals(3, missing.highestUnlockedChapter)
+    }
 }

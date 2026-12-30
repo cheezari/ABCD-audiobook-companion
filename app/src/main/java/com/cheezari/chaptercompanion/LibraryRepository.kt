@@ -30,7 +30,8 @@ class LibraryRepository(
             toSavedBookRecord(
                 book = item.book,
                 chapters = item.chapters,
-                exportHistory = item.exportHistory
+                exportHistory = item.exportHistory,
+                files = item.files
             )
         }
     }
@@ -109,6 +110,70 @@ class LibraryRepository(
 
     suspend fun deleteBook(bookId: String) = withContext(Dispatchers.IO) {
         dao.deleteBookById(bookId)
+    }
+
+    suspend fun linkBookAudioFile(
+        bookId: String,
+        uri: String,
+        durationMs: Long,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val file = BookFileEntity(
+            id = "${bookId}_file_0",
+            bookId = bookId,
+            uri = uri,
+            orderIndex = 0,
+            durationMs = durationMs.coerceAtLeast(0L)
+        )
+        database.withTransaction {
+            dao.replaceFilesForBook(bookId, listOf(file))
+            dao.updateAudioState(
+                bookId = bookId,
+                audioState = AUDIO_STATE_PLAYABLE,
+                updatedAtMillis = updatedAtMillis
+            )
+        }
+    }
+
+    suspend fun markBookAudioMissing(
+        bookId: String,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            dao.deleteFilesForBook(bookId)
+            dao.updateAudioState(
+                bookId = bookId,
+                audioState = AUDIO_STATE_SUMMARY_ONLY,
+                updatedAtMillis = updatedAtMillis
+            )
+        }
+    }
+
+    suspend fun recordListeningEvent(event: ListeningEventEntity) = withContext(Dispatchers.IO) {
+        dao.insertListeningEvent(event)
+    }
+
+    suspend fun getListeningEventsForBook(
+        bookId: String,
+        limit: Int = 50
+    ): List<ListeningEventEntity> = withContext(Dispatchers.IO) {
+        dao.getListeningEventsForBook(bookId, limit.coerceAtLeast(0))
+    }
+
+    suspend fun updatePlaybackProgress(
+        bookId: String,
+        currentPositionMs: Long,
+        lastListenedChapter: Int,
+        highestUnlockedChapter: Int,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        dao.updatePlaybackState(
+            bookId = bookId,
+            currentPositionMs = currentPositionMs.coerceAtLeast(0L),
+            lastListenedChapter = lastListenedChapter.coerceAtLeast(1),
+            highestUnlockedChapter = highestUnlockedChapter.coerceAtLeast(1),
+            updatedAtMillis = updatedAtMillis
+        )
     }
 
     private suspend fun upsertBookRecords(records: List<SavedBookRecord>) {
