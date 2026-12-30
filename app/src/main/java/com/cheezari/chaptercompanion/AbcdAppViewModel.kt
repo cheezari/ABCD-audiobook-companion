@@ -44,7 +44,9 @@ data class InjectorStagingState(
     val author: String = "",
     val totalDurationSeconds: Double? = null,
     val coverBytes: ByteArray? = null,
-    val lastExportedChapters: List<FinalChapter> = emptyList()
+    val lastExportedChapters: List<FinalChapter> = emptyList(),
+    val expectedChapterCount: ExpectedChapterCountResult? = null,
+    val isLookingUpChapterCount: Boolean = false
 ) {
     val stagedInputFile: File?
         get() = stagedInputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
@@ -63,7 +65,9 @@ data class InjectorStagingState(
             author == other.author &&
             totalDurationSeconds == other.totalDurationSeconds &&
             coverBytes.contentEquals(other.coverBytes) &&
-            lastExportedChapters == other.lastExportedChapters
+            lastExportedChapters == other.lastExportedChapters &&
+            expectedChapterCount == other.expectedChapterCount &&
+            isLookingUpChapterCount == other.isLookingUpChapterCount
     }
 
     override fun hashCode(): Int {
@@ -76,6 +80,8 @@ data class InjectorStagingState(
         result = 31 * result + (totalDurationSeconds?.hashCode() ?: 0)
         result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
         result = 31 * result + lastExportedChapters.hashCode()
+        result = 31 * result + (expectedChapterCount?.hashCode() ?: 0)
+        result = 31 * result + isLookingUpChapterCount.hashCode()
         return result
     }
 }
@@ -546,7 +552,9 @@ class AbcdAppViewModel(
         val nextInjector = _uiState.value.injector.copy(
             title = targetBook?.title.orEmpty(),
             author = targetBook?.author.orEmpty(),
-            lastExportedChapters = emptyList()
+            lastExportedChapters = emptyList(),
+            expectedChapterCount = null,
+            isLookingUpChapterCount = false
         )
         val nextScreen = AppScreen.ChapterInjector(targetBookId)
         persistScreen(nextScreen)
@@ -1001,6 +1009,72 @@ class AbcdAppViewModel(
         }
     }
 
+    fun updateInjectorMetadata(title: String, author: String) {
+        val nextInjector = _uiState.value.injector.copy(
+            title = title,
+            author = author
+        )
+        persistInjectorStaging(nextInjector)
+        _uiState.update { it.copy(injector = nextInjector) }
+    }
+
+    fun lookupInjectorExpectedChapterCount() {
+        val state = _uiState.value
+        val settings = state.appSettings
+        val injector = state.injector
+        if (injector.isLookingUpChapterCount) return
+        if (settings.openRouterApiKey.isBlank()) {
+            emitSnackbar("Add an OpenRouter API key in Settings first.", isError = true)
+            return
+        }
+        val cleanTitle = injector.title.trim()
+        if (cleanTitle.isEmpty()) {
+            emitSnackbar("Enter a book title first.", isError = true)
+            return
+        }
+        val cleanAuthor = injector.author.trim()
+        _uiState.update { current ->
+            current.copy(injector = current.injector.copy(isLookingUpChapterCount = true))
+        }
+        viewModelScope.launch {
+            try {
+                val result = executeWithRetry(settings.maxRetries) {
+                    fetchOpenRouterExpectedChapterCount(
+                        apiKey = settings.openRouterApiKey,
+                        useFreeApisOnly = settings.useFreeApisOnly,
+                        title = cleanTitle,
+                        author = cleanAuthor,
+                        timeoutSeconds = settings.timeoutSeconds
+                    )
+                }
+                _uiState.update { current ->
+                    current.copy(
+                        injector = current.injector.copy(
+                            expectedChapterCount = result,
+                            isLookingUpChapterCount = false
+                        )
+                    )
+                }
+                if (result != null) {
+                    emitSnackbar("Expected ~${result.chapterCount} chapters.")
+                } else {
+                    emitSnackbar("Could not confirm chapter count for this book.")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = redactDiagnosticText(t.message ?: "Chapter count lookup failed.")
+                _uiState.update { current ->
+                    current.copy(
+                        lastErrorMessage = msg,
+                        injector = current.injector.copy(isLookingUpChapterCount = false)
+                    )
+                }
+                emitSnackbar("Chapter count lookup failed.", isError = true)
+            }
+        }
+    }
+
     fun handleInjectorFilePicked(uri: Uri) {
         val clearedChaptersState = _uiState.value.injector.copy(lastExportedChapters = emptyList())
         _uiState.update {
@@ -1030,7 +1104,9 @@ class AbcdAppViewModel(
                     author = meta.author,
                     totalDurationSeconds = meta.totalDurationSeconds,
                     coverBytes = meta.coverBytes,
-                    lastExportedChapters = emptyList()
+                    lastExportedChapters = emptyList(),
+                    expectedChapterCount = null,
+                    isLookingUpChapterCount = false
                 )
                 persistInjectorStaging(nextInjector)
                 _uiState.update { it.copy(injector = nextInjector) }

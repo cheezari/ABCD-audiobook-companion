@@ -233,4 +233,30 @@ class ChapterInjectorReviewTest {
             (denied as PostExportAttachDecision.CannotAttach).warning
         )
     }
+
+    @Test
+    fun nextInjectorPreviewSpeedCyclesThroughAllSteps() {
+        assertEquals(1.25f, nextInjectorPreviewSpeed(1.0f), 0.001f)
+        assertEquals(1.5f, nextInjectorPreviewSpeed(1.25f), 0.001f)
+        assertEquals(1.75f, nextInjectorPreviewSpeed(1.5f), 0.001f)
+        assertEquals(2.0f, nextInjectorPreviewSpeed(1.75f), 0.001f)
+        assertEquals(1.0f, nextInjectorPreviewSpeed(2.0f), 0.001f)
+        assertEquals(1.0f, nextInjectorPreviewSpeed(1.37f), 0.001f)
+    }
+
+    @Test
+    fun formatChapterCountComparisonReportsMatchHighAndLow() {
+        assertEquals(
+            "30 selected • Matches ~30 target",
+            formatChapterCountComparison(selectedCount = 30, expectedCount = 30)
+        )
+        assertEquals(
+            "42 selected • Target ~30 (try higher dB or longer silence)",
+            formatChapterCountComparison(selectedCount = 42, expectedCount = 30)
+        )
+        assertEquals(
+            "18 selected • Target ~30 (try lower dB or shorter silence)",
+            formatChapterCountComparison(selectedCount = 18, expectedCount = 30)
+        )
+    }
 }

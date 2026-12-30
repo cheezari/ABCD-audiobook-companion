@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
@@ -81,6 +82,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -130,10 +132,15 @@ fun ChapterInjectorScreen(
     bookAuthor: String,
     totalDurationSeconds: Double?,
     lastExportedChapters: List<FinalChapter>,
+    hasOpenRouterApiKey: Boolean,
+    expectedChapterCount: ExpectedChapterCountResult?,
+    isLookingUpChapterCount: Boolean,
     isExternalBusy: Boolean,
     pendingAttachExport: PendingAttachExport?,
     onBack: () -> Unit,
     onPickAudiobookFile: () -> Unit,
+    onUpdateMetadata: (String, String) -> Unit,
+    onLookupExpectedChapterCount: () -> Unit,
     onPauseLibraryPlayback: () -> Unit,
     onExportReady: (File, List<FinalChapter>, String, String, String) -> Unit,
     onSaveChaptersToLibrary: (List<FinalChapter>, Double?) -> Unit,
@@ -176,6 +183,11 @@ fun ChapterInjectorScreen(
     var isPreviewPlaying by remember(previewPlayer) { mutableStateOf(false) }
     var previewPositionMs by remember(previewPlayer) { mutableLongStateOf(0L) }
     var previewDurationMs by remember(previewPlayer) { mutableLongStateOf(0L) }
+    var previewSpeed by remember(stagedFile) { mutableFloatStateOf(1.0f) }
+
+    LaunchedEffect(previewPlayer, previewSpeed) {
+        previewPlayer?.setPlaybackSpeed(previewSpeed)
+    }
 
     // product: release screen-scoped preview ExoPlayer on exit or file swap so staged audio never leaks
     DisposableEffect(stagedFile, previewPlayer) {
@@ -520,6 +532,83 @@ fun ChapterInjectorScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+
+                            OutlinedTextField(
+                                value = bookTitle,
+                                onValueChange = { onUpdateMetadata(it, bookAuthor) },
+                                label = { Text("Book Title") },
+                                singleLine = true,
+                                enabled = !busy,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = bookAuthor,
+                                onValueChange = { onUpdateMetadata(bookTitle, it) },
+                                label = { Text("Author") },
+                                singleLine = true,
+                                enabled = !busy,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (hasOpenRouterApiKey) {
+                                FilledTonalButton(
+                                    onClick = onLookupExpectedChapterCount,
+                                    enabled = !busy && !isLookingUpChapterCount && bookTitle.isNotBlank(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            isLookingUpChapterCount -> "Checking chapters..."
+                                            expectedChapterCount != null -> "Recheck expected chapters"
+                                            else -> "Estimate chapter count (AI)"
+                                        },
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                            }
+
+                            if (expectedChapterCount != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        val noteSuffix = if (expectedChapterCount.note.isNotBlank()) {
+                                            " • ${expectedChapterCount.note}"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "Expected: ~${expectedChapterCount.chapterCount} chapters$noteSuffix",
+                                            style = MaterialTheme.typography.labelLarge.tabular()
+                                        )
+                                        if (reviewState.flags.isNotEmpty()) {
+                                            Text(
+                                                text = formatChapterCountComparison(
+                                                    selectedCount = previewChapters.size,
+                                                    expectedCount = expectedChapterCount.chapterCount
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall.tabular()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -611,6 +700,20 @@ fun ChapterInjectorScreen(
                                         text = "${formatHms(previewPositionMs / 1_000.0)}$totalText",
                                         style = MaterialTheme.typography.bodySmall.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { previewSpeed = nextInjectorPreviewSpeed(previewSpeed) },
+                                    enabled = previewPlayer != null && !busy,
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .bouncyPress()
+                                ) {
+                                    Text(
+                                        text = formatSpeedLabel(previewSpeed),
+                                        style = MaterialTheme.typography.labelLarge.tabular(),
+                                        maxLines = 1
                                     )
                                 }
                                 FilledTonalIconButton(
@@ -1392,3 +1495,43 @@ private data class Quad<A, B, C, D>(
     val third: C,
     val fourth: D
 )
+
+@PreviewLightDark
+@Composable
+private fun ChapterInjectorPreview() {
+    AbcdTheme {
+        Surface {
+            ChapterInjectorScreen(
+                defaultNoiseDb = -20,
+                defaultSilenceSec = 2,
+                stagedFile = File("/nonexistent/project_hail_mary.mp3"),
+                fileName = "project_hail_mary.mp3",
+                sourceExtension = "mp3",
+                bookTitle = "Project Hail Mary",
+                bookAuthor = "Andy Weir",
+                totalDurationSeconds = 58_200.0,
+                lastExportedChapters = emptyList(),
+                hasOpenRouterApiKey = true,
+                expectedChapterCount = ExpectedChapterCountResult(
+                    chapterCount = 30,
+                    note = "Prologue + 29 chapters"
+                ),
+                isLookingUpChapterCount = false,
+                isExternalBusy = false,
+                pendingAttachExport = null,
+                onBack = {},
+                onPickAudiobookFile = {},
+                onUpdateMetadata = { _, _ -> },
+                onLookupExpectedChapterCount = {},
+                onPauseLibraryPlayback = {},
+                onExportReady = { _, _, _, _, _ -> },
+                onSaveChaptersToLibrary = { _, _ -> },
+                onConfirmAttachExport = {},
+                onDismissAttachExport = {},
+                onShowMessage = {},
+                onFfmpegLog = {},
+                onError = {}
+            )
+        }
+    }
+}

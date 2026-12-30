@@ -362,10 +362,15 @@ fun ChapterDecoderApp(
                             bookAuthor = injector.author,
                             totalDurationSeconds = injector.totalDurationSeconds,
                             lastExportedChapters = injector.lastExportedChapters,
+                            hasOpenRouterApiKey = uiState.appSettings.openRouterApiKey.isNotBlank(),
+                            expectedChapterCount = injector.expectedChapterCount,
+                            isLookingUpChapterCount = injector.isLookingUpChapterCount,
                             isExternalBusy = uiState.isBusy,
                             pendingAttachExport = uiState.pendingAttachExport,
                             onBack = { viewModel.exitChapterInjector() },
                             onPickAudiobookFile = { injectorPickerLauncher.launch(arrayOf("audio/*")) },
+                            onUpdateMetadata = { title, author -> viewModel.updateInjectorMetadata(title, author) },
+                            onLookupExpectedChapterCount = { viewModel.lookupInjectorExpectedChapterCount() },
                             onPauseLibraryPlayback = { viewModel.pauseLibraryPlayback() },
                             onExportReady = { builtFile, chapters, ext, title, origName ->
                                 val suggestedName = viewModel.prepareExportOutput(

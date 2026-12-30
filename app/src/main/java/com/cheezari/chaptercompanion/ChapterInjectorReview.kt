@@ -1,6 +1,25 @@
 package com.cheezari.chaptercompanion
 
+import kotlin.math.abs
 import kotlin.math.roundToLong
+
+val INJECTOR_PREVIEW_SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+fun nextInjectorPreviewSpeed(currentSpeed: Float): Float {
+    val index = INJECTOR_PREVIEW_SPEEDS.indexOfFirst { abs(it - currentSpeed) < 0.01f }
+    val nextIndex = if (index >= 0) (index + 1) % INJECTOR_PREVIEW_SPEEDS.size else 0
+    return INJECTOR_PREVIEW_SPEEDS[nextIndex]
+}
+
+fun formatChapterCountComparison(selectedCount: Int, expectedCount: Int): String {
+    val safeSelected = selectedCount.coerceAtLeast(0)
+    val safeExpected = expectedCount.coerceAtLeast(1)
+    return when {
+        safeSelected == safeExpected -> "$safeSelected selected • Matches ~$safeExpected target"
+        safeSelected > safeExpected -> "$safeSelected selected • Target ~$safeExpected (try higher dB or longer silence)"
+        else -> "$safeSelected selected • Target ~$safeExpected (try lower dB or shorter silence)"
+    }
+}
 
 enum class FlagReviewStatus {
     UNREVIEWED,
