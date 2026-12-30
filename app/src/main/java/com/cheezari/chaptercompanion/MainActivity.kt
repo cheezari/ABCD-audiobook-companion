@@ -77,6 +77,12 @@ fun ChapterDecoderApp(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.installApkEvents.collect { apkFile ->
+            launchApkInstaller(context, apkFile)
+        }
+    }
+
     val metadataPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -272,9 +278,7 @@ fun ChapterDecoderApp(
                             openUnknownAppSourcesSettings(context)
                             viewModel.showMessage("Allow installs from this source, then tap Install again.")
                         } else {
-                            viewModel.downloadUpdate(update) { apkFile ->
-                                launchApkInstaller(context, apkFile)
-                            }
+                            viewModel.downloadUpdate(update)
                         }
                     },
                     snackbarHost = snackbarHost

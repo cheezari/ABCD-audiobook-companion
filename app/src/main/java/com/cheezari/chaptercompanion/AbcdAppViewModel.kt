@@ -219,6 +219,10 @@ class AbcdAppViewModel(
     private val _snackbarEvents = Channel<SnackbarMessageEvent>(Channel.BUFFERED)
     val snackbarEvents: Flow<SnackbarMessageEvent> = _snackbarEvents.receiveAsFlow()
 
+    // guard: emit install APK as one-shot event so downloadUpdate never retains an Activity reference across rotation
+    private val _installApkEvents = Channel<File>(Channel.BUFFERED)
+    val installApkEvents: Flow<File> = _installApkEvents.receiveAsFlow()
+
     init {
         viewModelScope.launch {
             try {
@@ -231,10 +235,14 @@ class AbcdAppViewModel(
                     Triple(hasInput, hasOutput, formatCacheSizeLabel(getApplication()))
                 }
 
+                var screenToPersist: AppScreen? = null
+                var injectorToPersist: InjectorStagingState? = null
                 _uiState.update { state ->
+                    screenToPersist = null
+                    injectorToPersist = null
                     val nextScreen = resolveRestoredScreen(state.currentScreen, books)
                     if (nextScreen != state.currentScreen) {
-                        persistScreen(nextScreen)
+                        screenToPersist = nextScreen
                     }
                     val nextInjector = reconcileRestoredInjectorPaths(
                         current = state.injector,
@@ -244,7 +252,7 @@ class AbcdAppViewModel(
                         outputExists = outputExists
                     )
                     if (nextInjector != state.injector) {
-                        persistInjectorStaging(nextInjector)
+                        injectorToPersist = nextInjector
                     }
                     state.copy(
                         currentScreen = nextScreen,
@@ -254,6 +262,8 @@ class AbcdAppViewModel(
                         injector = nextInjector
                     )
                 }
+                screenToPersist?.let { persistScreen(it) }
+                injectorToPersist?.let { persistInjectorStaging(it) }
 
                 if (migrationOutcome is MigrationOutcome.Failed) {
                     emitSnackbar(migrationOutcome.message, isError = true)
@@ -541,6 +551,8 @@ class AbcdAppViewModel(
         }
         viewModelScope.launch {
             try {
+                // order: wait for startup path pruning before replacing staged files (including same filename)
+                initializationDone.await()
                 val appContext = getApplication<Application>()
                 val (meta, copied) = withContext(Dispatchers.IO) {
                     clearEphemeralInjectorCache(appContext)
@@ -601,6 +613,8 @@ class AbcdAppViewModel(
         _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
             try {
+                // order: wait for startup path pruning before deleting staged output files
+                initializationDone.await()
                 val appContext = getApplication<Application>()
                 exportCacheFileToUri(appContext, outFile, destUri)
                 withContext(Dispatchers.IO) {
@@ -816,7 +830,7 @@ class AbcdAppViewModel(
         _uiState.update { it.copy(showUpdateSheet = visible) }
     }
 
-    fun downloadUpdate(update: AppUpdateInfo, onApkReady: (File) -> Unit) {
+    fun downloadUpdate(update: AppUpdateInfo) {
         _uiState.update {
             it.copy(isDownloadingUpdate = true, downloadProgress = 0f, lastErrorMessage = "")
         }
@@ -827,7 +841,7 @@ class AbcdAppViewModel(
                 }
                 _uiState.update { it.copy(showUpdateSheet = false) }
                 refreshCacheLabelInternal()
-                onApkReady(apkFile)
+                _installApkEvents.trySend(apkFile)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
