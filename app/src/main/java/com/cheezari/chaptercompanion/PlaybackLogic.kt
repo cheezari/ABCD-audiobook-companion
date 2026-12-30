@@ -1,5 +1,6 @@
 package com.cheezari.chaptercompanion
 
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 enum class ListeningEventType {
@@ -119,4 +120,84 @@ fun computeNextChapterTargetMs(
     if (nextIndex >= chapters.size) return safeTotalMs
     val nextStartMs = chapters[nextIndex].startMs()
     return if (safeTotalMs > 0L) nextStartMs.coerceAtMost(safeTotalMs) else nextStartMs
+}
+
+fun computeChapterNotchFractions(
+    chapters: List<FinalChapter>,
+    totalDurationMs: Long
+): List<Float> {
+    if (totalDurationMs <= 0L || chapters.size <= 1) return emptyList()
+    val raw = chapters.mapNotNull { chapter ->
+        if (!chapter.startSeconds.isFinite()) return@mapNotNull null
+        val startMs = chapter.startMs()
+        if (startMs <= 0L || startMs >= totalDurationMs) return@mapNotNull null
+        val fraction = (startMs.toDouble() / totalDurationMs.toDouble()).toFloat()
+        if (fraction in 0.005f..0.995f) fraction else null
+    }.sorted()
+
+    val deduped = mutableListOf<Float>()
+    for (fraction in raw) {
+        if (deduped.isEmpty() || fraction - deduped.last() >= 0.001f) {
+            deduped.add(fraction)
+        }
+    }
+    return deduped
+}
+
+fun computeListenedPercent(
+    positionMs: Long,
+    totalDurationMs: Long
+): Int {
+    if (totalDurationMs <= 0L) return 0
+    val clamped = positionMs.coerceIn(0L, totalDurationMs)
+    return ((clamped.toDouble() / totalDurationMs.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+}
+
+data class ChapterTimeProgress(
+    val elapsedMs: Long,
+    val remainingMs: Long,
+    val durationMs: Long
+)
+
+fun computeChapterTimeProgress(
+    chapters: List<FinalChapter>,
+    positionMs: Long,
+    totalDurationMs: Long
+): ChapterTimeProgress? {
+    if (chapters.isEmpty()) return null
+    val safePos = positionMs.coerceAtLeast(0L)
+    val currentIndex = resolveChapterIndexForPosition(chapters, safePos) - 1
+    val chapter = chapters[currentIndex]
+    val chapterStartMs = chapter.startMs()
+    val chapterEndMs = if (currentIndex + 1 < chapters.size) {
+        val nextStartMs = chapters[currentIndex + 1].startMs()
+        val clampedNext = if (totalDurationMs > 0L) nextStartMs.coerceAtMost(totalDurationMs) else nextStartMs
+        clampedNext.coerceAtLeast(chapterStartMs)
+    } else if (totalDurationMs > chapterStartMs) {
+        totalDurationMs
+    } else {
+        val durationSec = chapter.durationSeconds
+        if (durationSec != null && durationSec.isFinite() && durationSec > 0.0) {
+            chapterStartMs + (durationSec * 1_000.0).roundToLong().coerceAtLeast(0L)
+        } else {
+            chapterStartMs
+        }
+    }
+    val chapterDurationMs = (chapterEndMs - chapterStartMs).coerceAtLeast(0L)
+    val elapsedMs = (safePos - chapterStartMs).coerceIn(0L, chapterDurationMs)
+    val remainingMs = (chapterDurationMs - elapsedMs).coerceAtLeast(0L)
+    return ChapterTimeProgress(
+        elapsedMs = elapsedMs,
+        remainingMs = remainingMs,
+        durationMs = chapterDurationMs
+    )
+}
+
+fun formatUnadjustedProgressSummary(
+    positionMs: Long,
+    totalDurationMs: Long
+): String {
+    if (totalDurationMs <= 0L) return ""
+    val clamped = positionMs.coerceIn(0L, totalDurationMs)
+    return "1× ${formatHms(clamped / 1_000.0)} / ${formatHms(totalDurationMs / 1_000.0)}"
 }

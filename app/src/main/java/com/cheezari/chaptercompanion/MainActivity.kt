@@ -302,6 +302,11 @@ fun ChapterDecoderApp(
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
                                 onSeekTo = { positionMs, trigger -> viewModel.seekTo(positionMs, trigger) },
                                 onSpeedChanged = { newSpeed -> viewModel.updateBookSpeed(book.id, newSpeed) },
+                                onToggleShowUnadjustedTime = {
+                                    viewModel.updateSettings {
+                                        it.copy(showUnadjustedPlayerTime = !it.showUnadjustedPlayerTime)
+                                    }
+                                },
                                 onOpenSummaries = { viewModel.openBook(book.id) }
                             )
                         }

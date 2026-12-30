@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -277,6 +278,15 @@ fun SettingsScreen(
                                 onUpdateSettings { it.copy(skipSilenceEnabled = checked) }
                             },
                             leading = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) }
+                        )
+                        IslandSwitchRow(
+                            title = "Show 1× timings",
+                            summary = { Text("Shows 1× elapsed and 1× total duration below the player percentage") },
+                            checked = settings.showUnadjustedPlayerTime,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(showUnadjustedPlayerTime = checked) }
+                            },
+                            leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) }
                         )
                         Column(
                             verticalArrangement = Arrangement.spacedBy(10.dp),

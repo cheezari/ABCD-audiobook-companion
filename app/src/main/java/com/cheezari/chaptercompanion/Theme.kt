@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 object ExpressiveMotion {
     val BouncyPressSpec = spring<Float>(
@@ -142,19 +144,113 @@ val ExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+internal data class CoverColorSwatch(
+    val argb: Int,
+    val population: Int
+)
+
+internal fun rgbToHsl(argb: Int): FloatArray {
+    val r = ((argb shr 16) and 0xFF) / 255f
+    val g = ((argb shr 8) and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val l = (max + min) / 2f
+
+    if (delta == 0f) {
+        return floatArrayOf(0f, 0f, l)
+    }
+
+    val s = delta / (1f - abs(2f * l - 1f))
+    val hRaw = when (max) {
+        r -> ((g - b) / delta) % 6f
+        g -> ((b - r) / delta) + 2f
+        else -> ((r - g) / delta) + 4f
+    }
+    var h = hRaw * 60f
+    if (h < 0f) h += 360f
+    return floatArrayOf(h, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f))
+}
+
+internal fun hslToColor(hue: Float, saturation: Float, lightness: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val s = saturation.coerceIn(0f, 1f)
+    val l = lightness.coerceIn(0f, 1f)
+
+    val c = (1f - abs(2f * l - 1f)) * s
+    val x = c * (1f - abs(((h / 60f) % 2f) - 1f))
+    val m = l - c / 2f
+
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        red = (r1 + m).coerceIn(0f, 1f),
+        green = (g1 + m).coerceIn(0f, 1f),
+        blue = (b1 + m).coerceIn(0f, 1f)
+    )
+}
+
+internal fun selectBestCoverSeedArgb(swatches: List<CoverColorSwatch>): Int? {
+    val valid = swatches.filter { it.population > 0 }
+    if (valid.isEmpty()) return null
+    val totalPop = valid.sumOf { it.population.toLong() }.coerceAtLeast(1L).toFloat()
+
+    val chromatic = valid.mapNotNull { swatch ->
+        val hsl = rgbToHsl(swatch.argb)
+        val s = hsl[1]
+        val l = hsl[2]
+        val chroma = (1f - abs(2f * l - 1f)) * s
+        if (l in 0.10f..0.92f && s >= 0.22f && chroma >= 0.16f) {
+            val area = swatch.population / totalPop
+            val tinyPenalty = if (area < 0.03f) 0.35f else 1f
+            val score = area * (0.45f + 0.55f * chroma) * tinyPenalty
+            swatch.argb to score
+        } else {
+            null
+        }
+    }.maxByOrNull { it.second }
+    if (chromatic != null) return chromatic.first
+
+    val subtleTint = valid.mapNotNull { swatch ->
+        val hsl = rgbToHsl(swatch.argb)
+        val s = hsl[1]
+        val l = hsl[2]
+        if (s >= 0.08f && l in 0.12f..0.88f) {
+            val area = swatch.population / totalPop
+            val score = area * (0.30f + 0.70f * s)
+            swatch.argb to score
+        } else {
+            null
+        }
+    }.maxByOrNull { it.second }
+    if (subtleTint != null) return subtleTint.first
+
+    return valid.maxByOrNull { it.population }?.argb
+}
+
 fun extractSeedColorFromCoverBytes(coverBytes: ByteArray?): Color? {
     if (coverBytes == null || coverBytes.isEmpty()) return null
     val bitmap = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.size) ?: return null
     val palette = try {
-        Palette.from(bitmap).generate()
+        // platform: clear Palette default filters so bright yellow covers are not discarded
+        Palette.from(bitmap)
+            .clearFilters()
+            .maximumColorCount(16)
+            .generate()
     } finally {
         bitmap.recycle()
     }
-    val swatch = palette.vibrantSwatch
-        ?: palette.mutedSwatch
-        ?: palette.dominantSwatch
-        ?: return null
-    return Color(swatch.rgb)
+    val swatches = palette.swatches.map { CoverColorSwatch(argb = it.rgb, population = it.population) }
+    val selectedArgb = selectBestCoverSeedArgb(swatches) ?: return null
+    return Color(selectedArgb)
 }
 
 private val coverSeedCache = ConcurrentHashMap<String, Color>()
@@ -173,23 +269,50 @@ fun loadCachedCoverSeedColor(coverPath: String): Color? {
     return extracted
 }
 
-private fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {
-    val lum = seed.luminance()
-    return when {
-        // ux: lift very dark cover accents on dark surfaces so text and badges stay legible
-        isDark && lum < 0.2f -> Color(
-            red = (seed.red + (1f - seed.red) * 0.45f).coerceIn(0f, 1f),
-            green = (seed.green + (1f - seed.green) * 0.45f).coerceIn(0f, 1f),
-            blue = (seed.blue + (1f - seed.blue) * 0.45f).coerceIn(0f, 1f)
-        )
-        // ux: deepen very bright cover accents on light surfaces to preserve contrast
-        !isDark && lum > 0.65f -> Color(
-            red = (seed.red * 0.58f).coerceIn(0f, 1f),
-            green = (seed.green * 0.58f).coerceIn(0f, 1f),
-            blue = (seed.blue * 0.58f).coerceIn(0f, 1f)
-        )
-        else -> seed
+internal fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {
+    val r = (seed.red * 255f).roundToInt().coerceIn(0, 255)
+    val g = (seed.green * 255f).roundToInt().coerceIn(0, 255)
+    val b = (seed.blue * 255f).roundToInt().coerceIn(0, 255)
+    val argb = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    val hsl = rgbToHsl(argb)
+    var h = hsl[0]
+    var s = hsl[1]
+    var l = hsl[2]
+
+    if (isDark) {
+        // ux: lift very dark cover accents in HSL so hue stays true on dark surfaces
+        s = s.coerceAtMost(0.85f)
+        if (l > 0.82f) {
+            l = 0.82f
+        }
+        var candidate = hslToColor(h, s, l)
+        if (seed.luminance() < 0.22f) {
+            while (candidate.luminance() < 0.24f && l < 0.68f) {
+                l = (l + 0.03f).coerceAtMost(0.68f)
+                candidate = hslToColor(h, s, l)
+            }
+        }
+        return candidate
     }
+
+    // ux: deepen bright accents in HSL so yellow stays golden amber instead of muddy brown
+    if (seed.luminance() > 0.42f) {
+        val originalL = l
+        s = s.coerceAtLeast(minOf(s * 1.05f, 0.85f))
+        var candidate = hslToColor(h, s, l)
+        while (candidate.luminance() > 0.38f && l > 0.28f) {
+            l = (l - 0.02f).coerceAtLeast(0.28f)
+            val dropRatio = ((originalL - l) / 0.30f).coerceIn(0f, 1f)
+            val adjustedHue = if (h in 38f..68f) {
+                (h - 8f * dropRatio).coerceAtLeast(40f)
+            } else {
+                h
+            }
+            candidate = hslToColor(adjustedHue, s, l)
+        }
+        return candidate
+    }
+    return seed
 }
 
 private fun buildCalmLightScheme(rawSeed: Color): ColorScheme {

@@ -8,10 +8,28 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
 - **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, relink flow, and flag-based Chapter Injector review.
-- **Status:** Implementation and automated checks are complete on `feat/phase-1-core-player` (`a56ccc0`), awaiting Pixel 8 Pro testing notes before merging into `main`.
+- **Status:** `v1.2.0-beta.1` is under Pixel 8 Pro testing on `feat/phase-1-core-player`. Active `v1.2.0-beta.2` Playback polish adds the cover color fix, cover glow gradient, chapter notches, Previous/Next beside the chapter title, `1×` elapsed/total and percent readout, and haptics/animations.
 - **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
 
 ## Next
+
+### B9 — Unified Playback and Summaries pager with expanded Library groups
+
+- **Why it matters to a listener:** Opens playback directly, lets you swipe between playback and summaries, and organizes books clearly.
+- **Scope:** Remove Play and Summary buttons beside the current book card. Tap the current book to open Playback directly. Swipe up to snap cleanly to Chapter Summaries, and swipe down to snap back without stopping halfway. Expand Library groups into **Books** (loaded playable files), **Saved Summaries** (missing or unlinked files), and **Read** (all completed books), plus filter and sort controls.
+- **Done when:** Current book opens the snapping pager directly, all three Library groups filter and sort accurately, and unit tests cover grouping logic.
+
+### B10 — Chapter Injector metadata, AI chapter count, and preview speed
+
+- **Why it matters to a listener:** Makes tuning silence detection faster and lets you fix book title and author before export.
+- **Scope:** Read title and author metadata from the selected book and let the listener edit them. Use OpenRouter (when configured) to look up the expected chapter count. Add a preview playback speed cycle button (`1×`, `1.25×`, `1.5×`, `1.75×`, `2×`).
+- **Done when:** Metadata displays and edits cleanly, OpenRouter chapter count lookup is optional and safe, and preview speed cycles across all five steps.
+
+### B11 — Custom cover art and accent color editing
+
+- **Why it matters to a listener:** Lets listeners replace missing or wrong cover art and adjust the app accent color to match.
+- **Scope:** Add finer metadata controls to change cover art and edit or override the picked cover accent color.
+- **Done when:** Listeners can pick custom cover art and override the cover accent color without breaking backup or Room storage.
 
 ### B8 — Decide how backup import handles newer books on the phone
 

@@ -164,6 +164,7 @@ data class AppPreferencesState(
     val volumeBoostDb: Int = 0,
     val jumpSeconds: Int = 15,
     val autoRewindSeconds: Int = 3,
+    val showUnadjustedPlayerTime: Boolean = false,
     val betaUpdatesEnabled: Boolean = false
 )
 
@@ -227,6 +228,7 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         volumeBoostDb = clampVolumeBoostDb(prefs.getInt("volume_boost_db", 0)),
         jumpSeconds = normalizeJumpSeconds(prefs.getInt("jump_seconds", 15)),
         autoRewindSeconds = clampAutoRewindSeconds(prefs.getInt("auto_rewind_seconds", 3)),
+        showUnadjustedPlayerTime = prefs.getBoolean("show_unadjusted_player_time", false),
         betaUpdatesEnabled = prefs.getBoolean("beta_updates_enabled", false)
     )
 }
@@ -256,6 +258,7 @@ fun saveAppPreferences(context: Context, state: AppPreferencesState) {
         .putInt("volume_boost_db", clampVolumeBoostDb(state.volumeBoostDb))
         .putInt("jump_seconds", normalizeJumpSeconds(state.jumpSeconds))
         .putInt("auto_rewind_seconds", clampAutoRewindSeconds(state.autoRewindSeconds))
+        .putBoolean("show_unadjusted_player_time", state.showUnadjustedPlayerTime)
         .putBoolean("beta_updates_enabled", state.betaUpdatesEnabled)
         .apply()
 }

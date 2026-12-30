@@ -181,6 +181,7 @@ class AppSettingsTest {
         assertEquals(0, defaults.volumeBoostDb)
         assertEquals(15, defaults.jumpSeconds)
         assertEquals(3, defaults.autoRewindSeconds)
+        assertFalse(defaults.showUnadjustedPlayerTime)
     }
 
     @Test
