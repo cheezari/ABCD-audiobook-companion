@@ -3,6 +3,7 @@ package com.cheezari.chaptercompanion
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -40,6 +41,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -127,6 +133,14 @@ internal fun resolvePlayerChapterLabel(
     }
     val rawTitle = chapters.getOrNull(safeChapter - 1)?.title?.trim().orEmpty()
     return rawTitle.ifEmpty { "Chapter $safeChapter" }
+}
+
+internal fun resolvePlayerChapterPillLabel(
+    chapterNumber: Int,
+    totalChapters: Int
+): String {
+    val safeChapter = chapterNumber.coerceAtLeast(1)
+    return if (totalChapters > 0) "Chapter $safeChapter of $totalChapters" else "Chapter $safeChapter"
 }
 
 internal fun canSkipToNextChapter(
@@ -235,7 +249,7 @@ private fun performPlayerHaptic(view: View, kind: PlayerHapticKind) {
 }
 
 @Composable
-private fun PlayerBackdrop(
+internal fun PlayerBackdrop(
     coverSeed: Color?,
     matchCoverAccent: Boolean,
     modifier: Modifier = Modifier
@@ -531,10 +545,9 @@ internal fun PlayerScreenContent(
     }
     val remainingMs = (totalDurationMs - displayPositionMs).coerceAtLeast(0L)
     val currentChapter = resolveChapterIndexForPosition(book.chapters, displayPositionMs)
-    val currentChapterLabel = resolvePlayerChapterLabel(
-        chapters = book.chapters,
+    val currentChapterPillLabel = resolvePlayerChapterPillLabel(
         chapterNumber = currentChapter,
-        highestUnlockedChapter = book.highestUnlockedChapter
+        totalChapters = book.chapters.size
     )
     val isCurrentChapterLocked = currentChapter > book.highestUnlockedChapter.coerceAtLeast(1)
     val notchFractions = remember(book.chapters, totalDurationMs) {
@@ -569,23 +582,6 @@ internal fun PlayerScreenContent(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Back to Library"
                                 )
-                            }
-                        },
-                        actions = {
-                            TextButton(
-                                onClick = {
-                                    performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
-                                    onOpenSummaries()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Summaries")
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -688,7 +684,7 @@ internal fun PlayerScreenContent(
                                     }
                             ) {
                                 AnimatedContent(
-                                    targetState = currentChapterLabel to isCurrentChapterLocked,
+                                    targetState = currentChapterPillLabel to isCurrentChapterLocked,
                                     transitionSpec = {
                                         fadeIn(animationSpec = tween(durationMillis = 180)) togetherWith
                                             fadeOut(animationSpec = tween(durationMillis = 120))
@@ -1157,6 +1153,41 @@ internal fun PlayerScreenContent(
                             Text("History")
                         }
                     }
+
+                    val summariesCueInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = {
+                            performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                            onOpenSummaries()
+                        },
+                        interactionSource = summariesCueInteraction,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .heightIn(min = 40.dp)
+                            .bouncyPress(interactionSource = summariesCueInteraction, pressedScale = 0.96f)
+                            .semantics {
+                                stateDescription = "Swipe up or tap to open summaries"
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Swipe up for Summaries",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1385,6 +1416,103 @@ internal fun PlayerScreenContent(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun UnifiedPlayerSummariesScreen(
+    book: SavedBookRecord,
+    playback: PlaybackUiState,
+    settings: AppPreferencesState,
+    listeningHistory: List<ListeningEventEntity>,
+    matchCoverAccent: Boolean,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long, ListeningTriggerSource) -> Unit,
+    onSpeedChanged: (Float) -> Unit,
+    onToggleShowUnadjustedTime: () -> Unit,
+    onLinkAudioFile: (bookId: String) -> Unit,
+    onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
+    onMatchSummaryToPlayback: (bookId: String) -> Unit,
+    onGenerateSummary: (bookId: String) -> Unit,
+    onSummaryChanged: (bookId: String, summary: String) -> Unit,
+    onCopySummaryPrompt: (title: String, author: String) -> Unit,
+    onReadClipboard: () -> String?,
+    onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String) -> Unit,
+    onRescanAudioMetadata: (bookId: String) -> Unit,
+    onOpenChapterInjector: (bookId: String) -> Unit,
+    onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
+    onDeleteBook: (bookId: String) -> Unit,
+    snackbarHost: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pagerState = rememberPagerState(initialPage = 0) { 2 }
+    val scope = rememberCoroutineScope()
+    val flingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        pagerSnapDistance = PagerSnapDistance.atMost(1),
+        snapPositionalThreshold = 0.25f
+    )
+
+    // ux: intercept Back on the Summaries page so listeners return to Playback before Library
+    BackHandler(enabled = pagerState.currentPage == 1) {
+        scope.launch { pagerState.animateScrollToPage(0) }
+    }
+
+    VerticalPager(
+        state = pagerState,
+        flingBehavior = flingBehavior,
+        beyondViewportPageCount = 1,
+        modifier = modifier.fillMaxSize()
+    ) { page ->
+        if (page == 0) {
+            PlayerScreen(
+                book = book,
+                playback = playback,
+                settings = settings,
+                listeningHistory = listeningHistory,
+                matchCoverAccent = matchCoverAccent,
+                onBack = onBack,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekTo = onSeekTo,
+                onSpeedChanged = onSpeedChanged,
+                onToggleShowUnadjustedTime = onToggleShowUnadjustedTime,
+                onOpenSummaries = {
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                }
+            )
+        } else {
+            BookScreen(
+                book = book,
+                defaultListeningSpeed = settings.defaultListeningSpeed,
+                matchCoverAccent = matchCoverAccent,
+                isBusy = isBusy,
+                onBack = onBack,
+                onPlay = {
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                },
+                onLinkAudioFile = onLinkAudioFile,
+                onSyncSummariesChanged = onSyncSummariesChanged,
+                onMatchSummaryToPlayback = onMatchSummaryToPlayback,
+                onGenerateSummary = onGenerateSummary,
+                onSummaryChanged = onSummaryChanged,
+                onCopySummaryPrompt = onCopySummaryPrompt,
+                onReadClipboard = onReadClipboard,
+                onBookmarkChanged = onBookmarkChanged,
+                onSpeedChanged = { _, newSpeed -> onSpeedChanged(newSpeed) },
+                onUpdateMetadata = onUpdateMetadata,
+                onRescanAudioMetadata = onRescanAudioMetadata,
+                onOpenChapterInjector = onOpenChapterInjector,
+                onToggleBookRead = onToggleBookRead,
+                onDeleteBook = onDeleteBook,
+                onReturnToPlayer = {
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                },
+                snackbarHost = snackbarHost
+            )
         }
     }
 }

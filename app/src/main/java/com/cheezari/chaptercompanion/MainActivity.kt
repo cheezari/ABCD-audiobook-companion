@@ -207,7 +207,15 @@ fun ChapterDecoderApp(
                             books = uiState.savedBooks,
                             defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
                             matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                            libraryFilter = uiState.appSettings.libraryFilter,
+                            librarySort = uiState.appSettings.librarySort,
                             isBusy = uiState.isBusy,
+                            onFilterChanged = { filter ->
+                                viewModel.updateSettings { it.copy(libraryFilter = filter) }
+                            },
+                            onSortChanged = { sort ->
+                                viewModel.updateSettings { it.copy(librarySort = sort) }
+                            },
                             onOpenBook = { bookId -> viewModel.openBook(bookId) },
                             onPlayBook = { bookId -> viewModel.openPlayer(bookId) },
                             onOpenChapterInjector = { targetId -> viewModel.openChapterInjector(targetId) },
@@ -275,6 +283,7 @@ fun ChapterDecoderApp(
                                 onOpenChapterInjector = { bookId -> viewModel.openChapterInjector(bookId) },
                                 onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
                                 onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
+                                onReturnToPlayer = null,
                                 snackbarHost = snackbarHost
                             )
                         }
@@ -292,12 +301,13 @@ fun ChapterDecoderApp(
                             LaunchedEffect(book.id) {
                                 viewModel.refreshListeningHistory(book.id)
                             }
-                            PlayerScreen(
+                            UnifiedPlayerSummariesScreen(
                                 book = book,
                                 playback = playbackState,
                                 settings = uiState.appSettings,
                                 listeningHistory = uiState.listeningHistory,
                                 matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                                isBusy = uiState.isBusy,
                                 onBack = { viewModel.navigateBackToLibrary() },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
                                 onSeekTo = { positionMs, trigger -> viewModel.seekTo(positionMs, trigger) },
@@ -307,7 +317,35 @@ fun ChapterDecoderApp(
                                         it.copy(showUnadjustedPlayerTime = !it.showUnadjustedPlayerTime)
                                     }
                                 },
-                                onOpenSummaries = { viewModel.openBook(book.id) }
+                                onLinkAudioFile = { bookId ->
+                                    viewModel.prepareLinkAudioFile(bookId)
+                                    linkAudioPickerLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onSyncSummariesChanged = { bookId, enabled ->
+                                    viewModel.setSyncSummariesWithPlayback(bookId, enabled)
+                                },
+                                onMatchSummaryToPlayback = { bookId ->
+                                    viewModel.matchSummaryBookmarkToPlayback(bookId)
+                                },
+                                onGenerateSummary = { bookId -> viewModel.generateSummary(bookId) },
+                                onSummaryChanged = { bookId, summary -> viewModel.updateBookSummary(bookId, summary) },
+                                onCopySummaryPrompt = { title, author ->
+                                    val prompt = buildExternalAiSummaryPrompt(title = title, author = author)
+                                    copyTextToClipboard(context, "ABCD Summary Prompt", prompt)
+                                },
+                                onReadClipboard = { readTextFromClipboard(context) },
+                                onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
+                                onUpdateMetadata = { bookId, title, author ->
+                                    viewModel.updateBookMetadata(bookId, title, author)
+                                },
+                                onRescanAudioMetadata = { bookId ->
+                                    viewModel.prepareMetadataProbe(bookId)
+                                    metadataPickerLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onOpenChapterInjector = { bookId -> viewModel.openChapterInjector(bookId) },
+                                onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
+                                onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
+                                snackbarHost = snackbarHost
                             )
                         }
                     }

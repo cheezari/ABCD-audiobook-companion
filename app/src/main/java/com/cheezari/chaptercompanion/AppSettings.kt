@@ -17,6 +17,20 @@ enum class ThemeModeOption(val label: String) {
     DARK("Dark")
 }
 
+enum class LibraryFilterOption(val label: String) {
+    ALL("All"),
+    BOOKS("Books"),
+    SAVED_SUMMARIES("Summaries"),
+    READ("Read")
+}
+
+enum class LibrarySortOption(val label: String) {
+    RECENT("Recent"),
+    TITLE("Title"),
+    AUTHOR("Author"),
+    PROGRESS("Progress")
+}
+
 enum class AccentPreset(val label: String, val hexColor: Long) {
     AMBER("Warm Amber", 0xFFD49A2A),
     SAGE("Forest Sage", 0xFF5A8F7B),
@@ -165,6 +179,8 @@ data class AppPreferencesState(
     val jumpSeconds: Int = 15,
     val autoRewindSeconds: Int = 3,
     val showUnadjustedPlayerTime: Boolean = false,
+    val libraryFilter: LibraryFilterOption = LibraryFilterOption.ALL,
+    val librarySort: LibrarySortOption = LibrarySortOption.RECENT,
     val betaUpdatesEnabled: Boolean = false
 )
 
@@ -210,6 +226,14 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
     val summaryPromptStyle = runCatching { SummaryPromptStyle.valueOf(promptStyleName ?: "") }
         .getOrDefault(SummaryPromptStyle.BULLETS)
 
+    val libraryFilterName = prefs.getString("library_filter", LibraryFilterOption.ALL.name)
+    val libraryFilter = runCatching { LibraryFilterOption.valueOf(libraryFilterName ?: "") }
+        .getOrDefault(LibraryFilterOption.ALL)
+
+    val librarySortName = prefs.getString("library_sort", LibrarySortOption.RECENT.name)
+    val librarySort = runCatching { LibrarySortOption.valueOf(librarySortName ?: "") }
+        .getOrDefault(LibrarySortOption.RECENT)
+
     return AppPreferencesState(
         openRouterApiKey = openRouterApiKey,
         useFreeApisOnly = prefs.getBoolean("use_free_apis_only", true),
@@ -229,6 +253,8 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         jumpSeconds = normalizeJumpSeconds(prefs.getInt("jump_seconds", 15)),
         autoRewindSeconds = clampAutoRewindSeconds(prefs.getInt("auto_rewind_seconds", 3)),
         showUnadjustedPlayerTime = prefs.getBoolean("show_unadjusted_player_time", false),
+        libraryFilter = libraryFilter,
+        librarySort = librarySort,
         betaUpdatesEnabled = prefs.getBoolean("beta_updates_enabled", false)
     )
 }
@@ -259,6 +285,8 @@ fun saveAppPreferences(context: Context, state: AppPreferencesState) {
         .putInt("jump_seconds", normalizeJumpSeconds(state.jumpSeconds))
         .putInt("auto_rewind_seconds", clampAutoRewindSeconds(state.autoRewindSeconds))
         .putBoolean("show_unadjusted_player_time", state.showUnadjustedPlayerTime)
+        .putString("library_filter", state.libraryFilter.name)
+        .putString("library_sort", state.librarySort.name)
         .putBoolean("beta_updates_enabled", state.betaUpdatesEnabled)
         .apply()
 }

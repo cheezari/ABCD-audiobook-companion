@@ -182,6 +182,8 @@ class AppSettingsTest {
         assertEquals(15, defaults.jumpSeconds)
         assertEquals(3, defaults.autoRewindSeconds)
         assertFalse(defaults.showUnadjustedPlayerTime)
+        assertEquals(LibraryFilterOption.ALL, defaults.libraryFilter)
+        assertEquals(LibrarySortOption.RECENT, defaults.librarySort)
     }
 
     @Test

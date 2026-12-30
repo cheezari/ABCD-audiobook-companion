@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +20,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -39,10 +42,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,35 +82,98 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 data class LibraryPartition(
     val heroBook: SavedBookRecord?,
-    val savedUnreadBooks: List<SavedBookRecord>,
+    val playableBooks: List<SavedBookRecord>,
+    val savedSummaryBooks: List<SavedBookRecord>,
     val readBooks: List<SavedBookRecord>
 )
 
-fun partitionLibraryBooks(books: List<SavedBookRecord>, query: String): LibraryPartition {
-    val normalized = query.trim().lowercase()
-    val filtered = if (normalized.isEmpty()) {
+fun computeBookProgressFraction(book: SavedBookRecord): Float {
+    if (book.isRead) return 1f
+    val total = book.totalDurationSeconds
+    if (book.audioState == AUDIO_STATE_PLAYABLE && total != null && total.isFinite() && total > 0.0) {
+        return (book.currentPositionMs / (total * 1_000.0)).toFloat().coerceIn(0f, 1f)
+    }
+    if (book.chapters.isNotEmpty()) {
+        return (book.lastListenedChapter.coerceAtLeast(1).toFloat() / book.chapters.size.toFloat()).coerceIn(0f, 1f)
+    }
+    return 0f
+}
+
+fun partitionLibraryBooks(
+    books: List<SavedBookRecord>,
+    query: String,
+    filter: LibraryFilterOption,
+    sort: LibrarySortOption
+): LibraryPartition {
+    val normalized = query.trim().lowercase(Locale.ROOT)
+    val matched = if (normalized.isEmpty()) {
         books
     } else {
         books.filter {
-            it.title.lowercase().contains(normalized) || it.author.lowercase().contains(normalized)
+            it.title.lowercase(Locale.ROOT).contains(normalized) ||
+                it.author.lowercase(Locale.ROOT).contains(normalized)
         }
     }
-    val unread = filtered.filter { !it.isRead }
-    val read = filtered.filter { it.isRead }
-    val heroBook = if (normalized.isEmpty() && unread.isNotEmpty()) unread.first() else null
-    val savedUnreadBooks = if (heroBook != null) unread.drop(1) else unread
-    return LibraryPartition(
-        heroBook = heroBook,
-        savedUnreadBooks = savedUnreadBooks,
-        readBooks = read
-    )
+    val sorted = when (sort) {
+        LibrarySortOption.RECENT -> matched.sortedByDescending { it.updatedAtMillis }
+        LibrarySortOption.TITLE -> matched.sortedBy { it.title.trim().lowercase(Locale.ROOT) }
+        LibrarySortOption.AUTHOR -> matched.sortedWith(
+            compareBy<SavedBookRecord> { it.author.isBlank() }
+                .thenBy { it.author.trim().lowercase(Locale.ROOT) }
+                .thenBy { it.title.trim().lowercase(Locale.ROOT) }
+        )
+        LibrarySortOption.PROGRESS -> matched.sortedWith(
+            compareByDescending<SavedBookRecord> { computeBookProgressFraction(it) }
+                .thenByDescending { it.updatedAtMillis }
+        )
+    }
+    val unreadPlayable = sorted.filter { !it.isRead && it.audioState == AUDIO_STATE_PLAYABLE }
+    val unreadSummaries = sorted.filter { !it.isRead && it.audioState != AUDIO_STATE_PLAYABLE }
+    val read = sorted.filter { it.isRead }
+
+    val heroBook = if (normalized.isEmpty() && filter == LibraryFilterOption.ALL) {
+        unreadPlayable.maxByOrNull { it.updatedAtMillis } ?: unreadSummaries.maxByOrNull { it.updatedAtMillis }
+    } else {
+        null
+    }
+    val remainingPlayable = if (heroBook != null) unreadPlayable.filterNot { it.id == heroBook.id } else unreadPlayable
+    val remainingSummaries = if (heroBook != null) unreadSummaries.filterNot { it.id == heroBook.id } else unreadSummaries
+
+    return when (filter) {
+        LibraryFilterOption.ALL -> LibraryPartition(
+            heroBook = heroBook,
+            playableBooks = remainingPlayable,
+            savedSummaryBooks = remainingSummaries,
+            readBooks = read
+        )
+        LibraryFilterOption.BOOKS -> LibraryPartition(
+            heroBook = null,
+            playableBooks = unreadPlayable,
+            savedSummaryBooks = emptyList(),
+            readBooks = emptyList()
+        )
+        LibraryFilterOption.SAVED_SUMMARIES -> LibraryPartition(
+            heroBook = null,
+            playableBooks = emptyList(),
+            savedSummaryBooks = unreadSummaries,
+            readBooks = emptyList()
+        )
+        LibraryFilterOption.READ -> LibraryPartition(
+            heroBook = null,
+            playableBooks = emptyList(),
+            savedSummaryBooks = emptyList(),
+            readBooks = read
+        )
+    }
 }
 
 internal fun resolveLibraryAudioStatusLabel(book: SavedBookRecord): String? {
@@ -117,7 +187,11 @@ fun LibraryScreen(
     books: List<SavedBookRecord>,
     defaultListeningSpeed: Float,
     matchCoverAccent: Boolean,
+    libraryFilter: LibraryFilterOption,
+    librarySort: LibrarySortOption,
     isBusy: Boolean,
+    onFilterChanged: (LibraryFilterOption) -> Unit,
+    onSortChanged: (LibrarySortOption) -> Unit,
     onOpenBook: (String) -> Unit,
     onPlayBook: (String) -> Unit,
     onOpenChapterInjector: (String?) -> Unit,
@@ -143,12 +217,21 @@ fun LibraryScreen(
     var editTitle by remember { mutableStateOf("") }
     var editAuthor by remember { mutableStateOf("") }
     var confirmDeleteBook by remember { mutableStateOf<SavedBookRecord?>(null) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
-    val partition = remember(books, searchQuery) {
-        partitionLibraryBooks(books, searchQuery)
+    val partition = remember(books, searchQuery, libraryFilter, librarySort) {
+        partitionLibraryBooks(
+            books = books,
+            query = searchQuery,
+            filter = libraryFilter,
+            sort = librarySort
+        )
     }
     val heroBook = partition.heroBook
-    val hasMatches = heroBook != null || partition.savedUnreadBooks.isNotEmpty() || partition.readBooks.isNotEmpty()
+    val hasMatches = heroBook != null ||
+        partition.playableBooks.isNotEmpty() ||
+        partition.savedSummaryBooks.isNotEmpty() ||
+        partition.readBooks.isNotEmpty()
 
     val heroCoverSeed = remember(heroBook?.coverFilePath, matchCoverAccent) {
         if (matchCoverAccent) loadCachedCoverSeedColor(heroBook?.coverFilePath.orEmpty()) else null
@@ -322,6 +405,62 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                item(key = "filter_sort") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            LibraryFilterOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = libraryFilter == option,
+                                    onClick = { onFilterChanged(option) },
+                                    label = { Text(option.label, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        Box {
+                            AssistChip(
+                                onClick = { showSortMenu = true },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                label = { Text(librarySort.label, maxLines = 1) }
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                LibrarySortOption.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        trailingIcon = if (librarySort == option) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            showSortMenu = false
+                                            onSortChanged(option)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (heroBook != null) {
                     item(key = "hero_${heroBook.id}") {
                         SwipeableLibraryItem(
@@ -340,8 +479,13 @@ fun LibraryScreen(
                                         heroBook.listeningSpeedOverride,
                                         defaultListeningSpeed
                                     ),
-                                    onOpen = { onOpenBook(heroBook.id) },
-                                    onPlay = { onPlayBook(heroBook.id) },
+                                    onClick = {
+                                        if (heroBook.audioState == AUDIO_STATE_PLAYABLE) {
+                                            onPlayBook(heroBook.id)
+                                        } else {
+                                            onOpenBook(heroBook.id)
+                                        }
+                                    },
                                     onLongClick = { actionBook = heroBook }
                                 )
                             }
@@ -349,10 +493,10 @@ fun LibraryScreen(
                     }
                 }
 
-                if (partition.savedUnreadBooks.isNotEmpty()) {
-                    item(key = "saved_header") {
+                if (partition.playableBooks.isNotEmpty()) {
+                    item(key = "books_header") {
                         Text(
-                            text = if (heroBook != null) "Saved Books" else "Results",
+                            text = "Books (${partition.playableBooks.size})",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -361,10 +505,49 @@ fun LibraryScreen(
                         )
                     }
 
-                    item(key = "saved_group") {
+                    item(key = "books_group") {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            partition.savedUnreadBooks.forEachIndexed { index, book ->
-                                val shape = segmentedShape(index = index, count = partition.savedUnreadBooks.size)
+                            partition.playableBooks.forEachIndexed { index, book ->
+                                val shape = segmentedShape(index = index, count = partition.playableBooks.size)
+                                SwipeableLibraryItem(
+                                    book = book,
+                                    shape = shape,
+                                    onToggleRead = { onToggleBookRead(book.id, true) },
+                                    onRequestDelete = { confirmDeleteBook = book }
+                                ) {
+                                    LibraryBookRow(
+                                        book = book,
+                                        effectiveSpeed = resolveEffectiveSpeed(
+                                            book.listeningSpeedOverride,
+                                            defaultListeningSpeed
+                                        ),
+                                        shape = shape,
+                                        onClick = { onPlayBook(book.id) },
+                                        onLongClick = { actionBook = book },
+                                        onMoreClick = { actionBook = book }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (partition.savedSummaryBooks.isNotEmpty()) {
+                    item(key = "summaries_header") {
+                        Text(
+                            text = "Summaries (${partition.savedSummaryBooks.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+
+                    item(key = "summaries_group") {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            partition.savedSummaryBooks.forEachIndexed { index, book ->
+                                val shape = segmentedShape(index = index, count = partition.savedSummaryBooks.size)
                                 SwipeableLibraryItem(
                                     book = book,
                                     shape = shape,
@@ -379,7 +562,6 @@ fun LibraryScreen(
                                         ),
                                         shape = shape,
                                         onClick = { onOpenBook(book.id) },
-                                        onPlay = { onPlayBook(book.id) },
                                         onLongClick = { actionBook = book },
                                         onMoreClick = { actionBook = book }
                                     )
@@ -418,8 +600,13 @@ fun LibraryScreen(
                                             defaultListeningSpeed
                                         ),
                                         shape = shape,
-                                        onClick = { onOpenBook(book.id) },
-                                        onPlay = { onPlayBook(book.id) },
+                                        onClick = {
+                                            if (book.audioState == AUDIO_STATE_PLAYABLE) {
+                                                onPlayBook(book.id)
+                                            } else {
+                                                onOpenBook(book.id)
+                                            }
+                                        },
                                         onLongClick = { actionBook = book },
                                         onMoreClick = { actionBook = book }
                                     )
@@ -432,7 +619,7 @@ fun LibraryScreen(
                 if (!hasMatches) {
                     item(key = "no_results") {
                         Text(
-                            text = "No matching books found.",
+                            text = if (searchQuery.isNotBlank()) "No matching books found." else "No books in this view.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -835,8 +1022,7 @@ private fun SwipeableLibraryItem(
 private fun LibraryHeroCard(
     book: SavedBookRecord,
     effectiveSpeed: Float,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
+    onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -845,7 +1031,6 @@ private fun LibraryHeroCard(
     val audioStatusLabel = remember(book.audioState, book.sourceFileName) {
         resolveLibraryAudioStatusLabel(book)
     }
-    val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
 
     Box(
         modifier = Modifier
@@ -856,96 +1041,66 @@ private fun LibraryHeroCard(
                 Brush.linearGradient(
                     listOf(
                         colors.primaryContainer.copy(alpha = tint),
-                        colors.tertiaryContainer.copy(alpha = tint)
+                        colors.surfaceContainerHigh
                     )
                 )
             )
             .combinedClickable(
-                onClick = onOpen,
+                onClick = onClick,
                 onLongClick = onLongClick
             )
             .padding(20.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            BookCoverThumbnail(coverPath = book.coverFilePath, size = 96.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                BookCoverThumbnail(coverPath = book.coverFilePath, size = 96.dp)
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
+                Text(
+                    text = "CURRENT BOOK",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary
+                )
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (book.author.isNotBlank()) {
                     Text(
-                        text = "CURRENT BOOK",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.primary
-                    )
-                    Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (book.author.isNotBlank()) {
-                        Text(
-                            text = book.author,
-                            style = MaterialTheme.typography.bodyMedium.bookText(),
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelMedium.tabular(),
-                        color = colors.primary,
+                        text = book.author,
+                        style = MaterialTheme.typography.bodyMedium.bookText(),
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (audioStatusLabel != null) {
-                        Text(
-                            text = audioStatusLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (book.sourceFileName.isNotBlank()) {
-                                colors.error
-                            } else {
-                                colors.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
-            }
-
-            if (isPlayable) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    BouncyPrimaryButton(
-                        text = "Play",
-                        icon = Icons.Rounded.PlayArrow,
-                        onClick = onPlay,
-                        modifier = Modifier.weight(1f)
-                    )
-                    BouncyTonalButton(
-                        text = "Summaries",
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        onClick = onOpen,
-                        height = 56.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else {
-                BouncyPrimaryButton(
-                    text = "Open Summaries",
-                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                    onClick = onOpen,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (audioStatusLabel != null) {
+                    Text(
+                        text = audioStatusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (book.sourceFileName.isNotBlank()) {
+                            colors.error
+                        } else {
+                            colors.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -958,7 +1113,6 @@ private fun LibraryBookRow(
     effectiveSpeed: Float,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
-    onPlay: () -> Unit,
     onLongClick: () -> Unit,
     onMoreClick: () -> Unit
 ) {
@@ -966,7 +1120,6 @@ private fun LibraryBookRow(
     val audioStatusLabel = remember(book.audioState, book.sourceFileName) {
         resolveLibraryAudioStatusLabel(book)
     }
-    val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
 
     Surface(
         shape = shape,
@@ -1043,17 +1196,6 @@ private fun LibraryBookRow(
                     )
                 }
             }
-            if (isPlayable) {
-                IconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play"
-                    )
-                }
-            }
             IconButton(
                 onClick = onMoreClick,
                 modifier = Modifier.size(48.dp)
@@ -1122,4 +1264,85 @@ private fun formatBookMetaLine(book: SavedBookRecord, effectiveSpeed: Float): St
         parts.add(formatCompactDuration(adjustDurationForSpeed(total, effectiveSpeed)))
     }
     return parts.joinToString(" • ")
+}
+
+@PreviewLightDark
+@Composable
+private fun LibraryScreenPreview() {
+    val sampleBooks = listOf(
+        SavedBookRecord(
+            id = "hero",
+            title = "Project Hail Mary",
+            author = "Andy Weir",
+            audioState = AUDIO_STATE_PLAYABLE,
+            totalDurationSeconds = 58_200.0,
+            currentPositionMs = 12_600_000L,
+            lastListenedChapter = 3,
+            updatedAtMillis = 500L,
+            chapters = (1..10).map { FinalChapter((it - 1) * 5_820.0, "Chapter $it", 5_820.0) }
+        ),
+        SavedBookRecord(
+            id = "book2",
+            title = "Dune",
+            author = "Frank Herbert",
+            audioState = AUDIO_STATE_PLAYABLE,
+            totalDurationSeconds = 75_600.0,
+            lastListenedChapter = 7,
+            updatedAtMillis = 400L,
+            chapters = (1..20).map { FinalChapter((it - 1) * 3_780.0, "Chapter $it", 3_780.0) }
+        ),
+        SavedBookRecord(
+            id = "sum1",
+            title = "Ancillary Justice",
+            author = "Ann Leckie",
+            audioState = AUDIO_STATE_SUMMARY_ONLY,
+            sourceFileName = "ancillary.m4b",
+            totalDurationSeconds = 45_000.0,
+            lastListenedChapter = 4,
+            updatedAtMillis = 300L
+        ),
+        SavedBookRecord(
+            id = "sum2",
+            title = "The Name of the Wind",
+            author = "Patrick Rothfuss",
+            audioState = AUDIO_STATE_SUMMARY_ONLY,
+            lastListenedChapter = 12,
+            updatedAtMillis = 200L
+        ),
+        SavedBookRecord(
+            id = "read1",
+            title = "Hyperion",
+            author = "Dan Simmons",
+            isRead = true,
+            audioState = AUDIO_STATE_PLAYABLE,
+            totalDurationSeconds = 72_000.0,
+            lastListenedChapter = 18,
+            updatedAtMillis = 100L
+        )
+    )
+    AbcdTheme {
+        Surface {
+            LibraryScreen(
+                books = sampleBooks,
+                defaultListeningSpeed = 1.25f,
+                matchCoverAccent = true,
+                libraryFilter = LibraryFilterOption.ALL,
+                librarySort = LibrarySortOption.RECENT,
+                isBusy = false,
+                onFilterChanged = {},
+                onSortChanged = {},
+                onOpenBook = {},
+                onPlayBook = {},
+                onOpenChapterInjector = {},
+                onOpenSettings = {},
+                onAddFromAudiobookFile = {},
+                onAddManualBook = { _, _ -> },
+                onUpdateBookMetadata = { _, _, _ -> },
+                onRescanBookMetadata = {},
+                onToggleBookRead = { _, _ -> },
+                onDeleteBook = {},
+                snackbarHost = {}
+            )
+        }
+    }
 }

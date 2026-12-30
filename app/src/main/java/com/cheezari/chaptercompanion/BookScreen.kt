@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -99,6 +101,7 @@ fun BookScreen(
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
     onDeleteBook: (bookId: String) -> Unit,
+    onReturnToPlayer: (() -> Unit)?,
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -130,7 +133,10 @@ fun BookScreen(
         enabled = matchCoverAccent
     ) {
         Box(modifier = modifier.fillMaxSize()) {
-            AuroraBackground()
+            PlayerBackdrop(
+                coverSeed = coverSeed,
+                matchCoverAccent = matchCoverAccent
+            )
 
             Scaffold(
                 containerColor = Color.Transparent,
@@ -138,7 +144,42 @@ fun BookScreen(
                 snackbarHost = snackbarHost,
                 topBar = {
                     TopAppBar(
-                        title = {},
+                        title = {
+                            if (onReturnToPlayer != null) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Surface(
+                                        onClick = onReturnToPlayer,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .semantics {
+                                                stateDescription = "Swipe down or tap to return to player"
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Player",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         navigationIcon = {
                             IconButton(
                                 onClick = onBack,

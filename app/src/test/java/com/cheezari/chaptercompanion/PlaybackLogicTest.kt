@@ -220,4 +220,12 @@ class PlaybackLogicTest {
         val pastEnd = computeChapterTimeProgress(chapters, positionMs = 400_000L, totalDurationMs = 270_000L)
         assertEquals(ChapterTimeProgress(elapsedMs = 90_000L, remainingMs = 0L, durationMs = 90_000L), pastEnd)
     }
+
+    @Test
+    fun resolvePlayerChapterPillLabelFormatsCountAndHandlesMissingTotal() {
+        assertEquals("Chapter 3 of 10", resolvePlayerChapterPillLabel(chapterNumber = 3, totalChapters = 10))
+        assertEquals("Chapter 1 of 1", resolvePlayerChapterPillLabel(chapterNumber = 1, totalChapters = 1))
+        assertEquals("Chapter 2", resolvePlayerChapterPillLabel(chapterNumber = 2, totalChapters = 0))
+        assertEquals("Chapter 1 of 5", resolvePlayerChapterPillLabel(chapterNumber = -2, totalChapters = 5))
+    }
 }
