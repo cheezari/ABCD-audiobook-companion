@@ -1,0 +1,363 @@
+package com.cheezari.chaptercompanion
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private const val POSITION_POLL_INTERVAL_MS = 500L
+
+data class PlaybackUiState(
+    val activeBookId: String? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val speed: Float = 1.0f,
+    val errorMessage: String? = null,
+    val missingAudioBookId: String? = null
+)
+
+private data class PendingLoadRequest(
+    val bookId: String,
+    val startPositionMs: Long,
+    val speed: Float,
+    val autoPlay: Boolean
+)
+
+class PlaybackController(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
+    private val _state = MutableStateFlow(PlaybackUiState())
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    private var controllerScope: CoroutineScope? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var pollJob: Job? = null
+
+    private var pendingSettings: AppPreferencesState? = null
+    private var pendingLoad: PendingLoadRequest? = null
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+            syncExtras(extras)
+        }
+
+        override fun onDisconnected(controller: MediaController) {
+            stopPositionPolling()
+            try {
+                controller.removeListener(playerListener)
+            } catch (_: Throwable) {
+            }
+            mediaController = null
+            // guard: clear controllerFuture so a later connect() can rebind after service teardown
+            controllerFuture = null
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val controller = mediaController
+            _state.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    positionMs = controller?.currentPosition?.coerceAtLeast(0L) ?: it.positionMs,
+                    durationMs = controller?.safeDurationMs() ?: it.durationMs
+                )
+            }
+            if (isPlaying) {
+                startPositionPolling()
+            } else {
+                stopPositionPolling()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val controller = mediaController
+            _state.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    positionMs = controller?.currentPosition?.coerceAtLeast(0L) ?: it.positionMs,
+                    durationMs = controller?.safeDurationMs() ?: it.durationMs
+                )
+            }
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            _state.update { it.copy(speed = snapListeningSpeed(playbackParameters.speed)) }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val controller = mediaController
+            _state.update {
+                it.copy(
+                    activeBookId = mediaItem?.mediaId ?: it.activeBookId,
+                    positionMs = controller?.currentPosition?.coerceAtLeast(0L) ?: it.positionMs,
+                    durationMs = controller?.safeDurationMs() ?: it.durationMs
+                )
+            }
+        }
+    }
+
+    fun connect() {
+        if (mediaController != null || controllerFuture != null) return
+        // guard: JVM unit tests cannot bind an Android MediaLibraryService
+        try {
+            val executor = ContextCompat.getMainExecutor(appContext) ?: return
+            val sessionToken = SessionToken(
+                appContext,
+                ComponentName(appContext, PlaybackService::class.java)
+            )
+            val future = MediaController.Builder(appContext, sessionToken)
+                .setListener(controllerListener)
+                .buildAsync()
+            controllerFuture = future
+            future.addListener(
+                {
+                    if (controllerFuture !== future) {
+                        releaseFutureSafely(future)
+                        return@addListener
+                    }
+                    val controller = try {
+                        future.get()
+                    } catch (_: Throwable) {
+                        controllerFuture = null
+                        return@addListener
+                    }
+                    mediaController = controller
+                    controller.addListener(playerListener)
+                    syncFromController(controller)
+                    flushPendingCommands(controller)
+                },
+                executor
+            )
+        } catch (_: Throwable) {
+            controllerFuture = null
+        }
+    }
+
+    fun release() {
+        stopPositionPolling()
+        pendingLoad = null
+        val controller = mediaController
+        mediaController = null
+        try {
+            controller?.removeListener(playerListener)
+        } catch (_: Throwable) {
+        }
+        val future = controllerFuture
+        controllerFuture = null
+        if (future != null) {
+            releaseFutureSafely(future)
+        } else if (controller != null) {
+            try {
+                controller.release()
+            } catch (_: Throwable) {
+            }
+        }
+        _state.update { it.copy(isPlaying = false, isBuffering = false) }
+    }
+
+    fun loadAndPlay(
+        book: SavedBookRecord,
+        startPositionMs: Long,
+        speed: Float,
+        autoPlay: Boolean
+    ) {
+        val safeStartMs = startPositionMs.coerceAtLeast(0L)
+        val snappedSpeed = snapListeningSpeed(speed)
+        _state.update {
+            it.copy(
+                activeBookId = book.id,
+                positionMs = safeStartMs,
+                speed = snappedSpeed,
+                errorMessage = null,
+                missingAudioBookId = null
+            )
+        }
+
+        val request = PendingLoadRequest(
+            bookId = book.id,
+            startPositionMs = safeStartMs,
+            speed = snappedSpeed,
+            autoPlay = autoPlay
+        )
+        val controller = mediaController
+        if (controller == null) {
+            pendingLoad = request
+            connect()
+            return
+        }
+        sendLoadBookCommand(controller, request)
+    }
+
+    fun togglePlayPause() {
+        val controller = mediaController ?: return
+        if (controller.isPlaying || controller.playWhenReady) {
+            controller.pause()
+        } else {
+            if (controller.playbackState == Player.STATE_IDLE && controller.currentMediaItem != null) {
+                controller.prepare()
+            }
+            controller.play()
+        }
+    }
+
+    fun pause() {
+        mediaController?.pause()
+    }
+
+    fun seekTo(positionMs: Long, trigger: ListeningTriggerSource) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        _state.update { it.copy(positionMs = safePos) }
+        val controller = mediaController ?: return
+        val args = Bundle().apply {
+            putLong(EXTRA_POSITION_MS, safePos)
+            putString(EXTRA_TRIGGER_SOURCE, trigger.name)
+        }
+        controller.sendCustomCommand(SessionCommand(CMD_SEEK_WITH_TRIGGER, Bundle.EMPTY), args)
+    }
+
+    fun setSpeed(speed: Float) {
+        val snapped = snapListeningSpeed(speed)
+        _state.update { it.copy(speed = snapped) }
+        mediaController?.setPlaybackSpeed(snapped)
+    }
+
+    fun applySettings(settings: AppPreferencesState) {
+        pendingSettings = settings
+        val controller = mediaController ?: return
+        sendSettingsCommand(controller, settings)
+    }
+
+    fun clearError() {
+        _state.update { it.copy(errorMessage = null, missingAudioBookId = null) }
+        val controller = mediaController ?: return
+        controller.sendCustomCommand(SessionCommand(CMD_CLEAR_ERROR, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    private fun flushPendingCommands(controller: MediaController) {
+        pendingSettings?.let { sendSettingsCommand(controller, it) }
+        val load = pendingLoad
+        pendingLoad = null
+        if (load != null) {
+            sendLoadBookCommand(controller, load)
+        }
+    }
+
+    private fun sendLoadBookCommand(controller: MediaController, request: PendingLoadRequest) {
+        val args = Bundle().apply {
+            putString(EXTRA_BOOK_ID, request.bookId)
+            putLong(EXTRA_START_POSITION_MS, request.startPositionMs)
+            putFloat(EXTRA_SPEED, request.speed)
+            putBoolean(EXTRA_AUTO_PLAY, request.autoPlay)
+            pendingSettings?.let { putSettingsExtras(this, it) }
+        }
+        controller.sendCustomCommand(SessionCommand(CMD_LOAD_BOOK, Bundle.EMPTY), args)
+    }
+
+    private fun sendSettingsCommand(controller: MediaController, settings: AppPreferencesState) {
+        val args = Bundle().apply {
+            putSettingsExtras(this, settings)
+        }
+        controller.sendCustomCommand(SessionCommand(CMD_APPLY_SETTINGS, Bundle.EMPTY), args)
+    }
+
+    private fun putSettingsExtras(bundle: Bundle, settings: AppPreferencesState) {
+        bundle.putBoolean(EXTRA_SKIP_SILENCE, settings.skipSilenceEnabled)
+        bundle.putInt(EXTRA_VOLUME_BOOST_DB, clampVolumeBoostDb(settings.volumeBoostDb))
+        bundle.putInt(EXTRA_JUMP_SECONDS, normalizeJumpSeconds(settings.jumpSeconds))
+        bundle.putInt(EXTRA_AUTO_REWIND_SECONDS, clampAutoRewindSeconds(settings.autoRewindSeconds))
+    }
+
+    private fun syncFromController(controller: MediaController) {
+        val extras = controller.sessionExtras
+        _state.update {
+            it.copy(
+                activeBookId = extras.getString(EXTRA_BOOK_ID)
+                    ?: controller.currentMediaItem?.mediaId
+                    ?: it.activeBookId,
+                isPlaying = controller.isPlaying,
+                isBuffering = controller.playbackState == Player.STATE_BUFFERING,
+                positionMs = controller.currentPosition.coerceAtLeast(0L),
+                durationMs = controller.safeDurationMs(),
+                speed = snapListeningSpeed(controller.playbackParameters.speed),
+                errorMessage = extras.getString(EXTRA_ERROR_MESSAGE),
+                missingAudioBookId = extras.getString(EXTRA_MISSING_AUDIO_BOOK_ID)
+            )
+        }
+        if (controller.isPlaying) {
+            startPositionPolling()
+        } else {
+            stopPositionPolling()
+        }
+    }
+
+    private fun syncExtras(extras: Bundle) {
+        val bookId = extras.getString(EXTRA_BOOK_ID)
+        val errorMessage = extras.getString(EXTRA_ERROR_MESSAGE)
+        val missingBookId = extras.getString(EXTRA_MISSING_AUDIO_BOOK_ID)
+        _state.update {
+            it.copy(
+                activeBookId = bookId ?: it.activeBookId,
+                errorMessage = errorMessage,
+                missingAudioBookId = missingBookId
+            )
+        }
+    }
+
+    private fun startPositionPolling() {
+        if (pollJob?.isActive == true) return
+        val scope = controllerScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            .also { controllerScope = it }
+        pollJob = scope.launch {
+            while (isActive) {
+                val controller = mediaController ?: break
+                if (!controller.isPlaying) break
+                _state.update {
+                    it.copy(
+                        positionMs = controller.currentPosition.coerceAtLeast(0L),
+                        durationMs = controller.safeDurationMs()
+                    )
+                }
+                delay(POSITION_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopPositionPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    private fun releaseFutureSafely(future: ListenableFuture<MediaController>) {
+        try {
+            MediaController.releaseFuture(future)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun MediaController.safeDurationMs(): Long {
+        return duration.takeIf { it != C.TIME_UNSET && it >= 0L } ?: 0L
+    }
+}
