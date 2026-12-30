@@ -13,6 +13,55 @@ class PlaybackLogicTest {
     }
 
     @Test
+    fun syncedUnlockOnTransitionOnlyAdvancesWhenEnteringLaterChapter() {
+        assertEquals(
+            2,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 2,
+                previousChapter = 5,
+                playbackChapter = 5,
+                syncEnabled = true
+            )
+        )
+        assertEquals(
+            2,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 2,
+                previousChapter = 5,
+                playbackChapter = 3,
+                syncEnabled = true
+            )
+        )
+        assertEquals(
+            6,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 2,
+                previousChapter = 5,
+                playbackChapter = 6,
+                syncEnabled = true
+            )
+        )
+        assertEquals(
+            5,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 5,
+                previousChapter = 2,
+                playbackChapter = 3,
+                syncEnabled = true
+            )
+        )
+        assertEquals(
+            2,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 2,
+                previousChapter = 5,
+                playbackChapter = 6,
+                syncEnabled = false
+            )
+        )
+    }
+
+    @Test
     fun autoRewindTriggersOnlyAfterLongPauseAndClampsAtZero() {
         assertEquals(45_000L, computeAutoRewindPositionMs(45_000L, pausedDurationMs = 15_000L, autoRewindSeconds = 3))
         assertEquals(42_000L, computeAutoRewindPositionMs(45_000L, pausedDurationMs = 30_000L, autoRewindSeconds = 3))

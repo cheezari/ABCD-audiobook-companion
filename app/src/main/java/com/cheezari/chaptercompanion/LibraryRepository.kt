@@ -190,6 +190,41 @@ class LibraryRepository(
         )
     }
 
+    suspend fun updateSummarySyncState(
+        bookId: String,
+        syncSummariesWithPlayback: Boolean,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        dao.updateSummarySyncState(
+            bookId = bookId,
+            syncSummariesWithPlayback = syncSummariesWithPlayback,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    suspend fun updateSummaryBookmarkState(
+        bookId: String,
+        highestUnlockedChapter: Int,
+        lastListenedChapter: Int? = null,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val safeHighest = highestUnlockedChapter.coerceAtLeast(1)
+        if (lastListenedChapter != null) {
+            dao.updateSummaryBookmarkAndLastListened(
+                bookId = bookId,
+                lastListenedChapter = lastListenedChapter.coerceAtLeast(1),
+                highestUnlockedChapter = safeHighest,
+                updatedAtMillis = updatedAtMillis
+            )
+        } else {
+            dao.updateHighestUnlockedChapter(
+                bookId = bookId,
+                highestUnlockedChapter = safeHighest,
+                updatedAtMillis = updatedAtMillis
+            )
+        }
+    }
+
     private suspend fun upsertBookRecords(records: List<SavedBookRecord>) {
         if (records.isEmpty()) return
         dao.upsertBooks(records.map { it.toBookEntity() })

@@ -44,6 +44,12 @@ private data class PendingLoadRequest(
     val autoPlay: Boolean
 )
 
+private data class PendingSummarySync(
+    val bookId: String,
+    val syncSummariesWithPlayback: Boolean? = null,
+    val highestUnlockedChapter: Int? = null
+)
+
 class PlaybackController(context: Context) {
     private val appContext: Context = context.applicationContext ?: context
     private val _state = MutableStateFlow(PlaybackUiState())
@@ -57,6 +63,7 @@ class PlaybackController(context: Context) {
     private var pendingSettings: AppPreferencesState? = null
     private var pendingLoad: PendingLoadRequest? = null
     private var pendingClearBookId: String? = null
+    private var pendingSummarySync: PendingSummarySync? = null
 
     private val controllerListener = object : MediaController.Listener {
         override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
@@ -161,6 +168,7 @@ class PlaybackController(context: Context) {
         stopPositionPolling()
         pendingLoad = null
         pendingClearBookId = null
+        pendingSummarySync = null
         val controller = mediaController
         mediaController = null
         try {
@@ -207,6 +215,9 @@ class PlaybackController(context: Context) {
         if (pendingClearBookId == book.id) {
             pendingClearBookId = null
         }
+        if (pendingSummarySync?.bookId != book.id) {
+            pendingSummarySync = null
+        }
         val controller = mediaController
         if (controller == null) {
             pendingLoad = request
@@ -235,6 +246,9 @@ class PlaybackController(context: Context) {
     fun stopAndClearIfActive(bookId: String) {
         if (pendingLoad?.bookId == bookId) {
             pendingLoad = null
+        }
+        if (pendingSummarySync?.bookId == bookId) {
+            pendingSummarySync = null
         }
         if (_state.value.activeBookId == bookId) {
             stopPositionPolling()
@@ -281,6 +295,35 @@ class PlaybackController(context: Context) {
         sendSettingsCommand(controller, settings)
     }
 
+    fun updateSummarySyncState(
+        bookId: String,
+        syncSummariesWithPlayback: Boolean? = null,
+        highestUnlockedChapter: Int? = null
+    ) {
+        if (syncSummariesWithPlayback == null && highestUnlockedChapter == null) return
+        val controller = mediaController
+        if (controller == null) {
+            if (pendingLoad?.bookId == bookId) {
+                val current = pendingSummarySync?.takeIf { it.bookId == bookId }
+                pendingSummarySync = PendingSummarySync(
+                    bookId = bookId,
+                    syncSummariesWithPlayback = syncSummariesWithPlayback ?: current?.syncSummariesWithPlayback,
+                    highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
+                        ?: current?.highestUnlockedChapter
+                )
+            }
+            return
+        }
+        sendSummarySyncCommand(
+            controller = controller,
+            update = PendingSummarySync(
+                bookId = bookId,
+                syncSummariesWithPlayback = syncSummariesWithPlayback,
+                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
+            )
+        )
+    }
+
     fun clearError() {
         _state.update { it.copy(errorMessage = null, missingAudioBookId = null) }
         val controller = mediaController ?: return
@@ -297,9 +340,28 @@ class PlaybackController(context: Context) {
         }
         val load = pendingLoad
         pendingLoad = null
+        val summarySync = pendingSummarySync
+        pendingSummarySync = null
         if (load != null) {
             sendLoadBookCommand(controller, load)
+            if (summarySync?.bookId == load.bookId) {
+                // order: apply queued summary-sync edits after the pending book load command
+                sendSummarySyncCommand(controller, summarySync)
+            }
         }
+    }
+
+    private fun sendSummarySyncCommand(controller: MediaController, update: PendingSummarySync) {
+        val args = Bundle().apply {
+            putString(EXTRA_BOOK_ID, update.bookId)
+            update.syncSummariesWithPlayback?.let {
+                putBoolean(EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK, it)
+            }
+            update.highestUnlockedChapter?.let {
+                putInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER, it.coerceAtLeast(1))
+            }
+        }
+        controller.sendCustomCommand(SessionCommand(CMD_UPDATE_SUMMARY_SYNC, Bundle.EMPTY), args)
     }
 
     private fun sendClearBookCommand(controller: MediaController, bookId: String) {

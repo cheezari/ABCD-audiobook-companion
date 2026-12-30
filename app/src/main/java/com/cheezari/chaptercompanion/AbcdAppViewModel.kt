@@ -787,18 +787,105 @@ class AbcdAppViewModel(
     }
 
     fun updateBookBookmark(bookId: String, chapter: Int) {
-        updateBook(bookId) { existing -> applyBookBookmarkUpdate(existing, chapter) }
+        var updatedRecord: SavedBookRecord? = null
+        var shouldUpdateLastListened = false
+        _uiState.update { state ->
+            updatedRecord = null
+            shouldUpdateLastListened = false
+            val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            val updated = applyBookBookmarkUpdate(existing, chapter)
+                .copy(updatedAtMillis = System.currentTimeMillis())
+            shouldUpdateLastListened = existing.audioState != AUDIO_STATE_PLAYABLE
+            updatedRecord = updated
+            val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        val toPersist = updatedRecord ?: return
+        if (toPersist.audioState == AUDIO_STATE_PLAYABLE) {
+            playbackController.updateSummarySyncState(
+                bookId = bookId,
+                highestUnlockedChapter = toPersist.highestUnlockedChapter
+            )
+        }
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                // guard: update only bookmark columns so playback position written by PlaybackService is preserved
+                repository.updateSummaryBookmarkState(
+                    bookId = bookId,
+                    highestUnlockedChapter = toPersist.highestUnlockedChapter,
+                    lastListenedChapter = if (shouldUpdateLastListened) {
+                        toPersist.lastListenedChapter
+                    } else {
+                        null
+                    },
+                    updatedAtMillis = toPersist.updatedAtMillis
+                )
+            }
+        }
     }
 
     fun setSyncSummariesWithPlayback(bookId: String, enabled: Boolean) {
-        updateBook(bookId, bumpTimestamp = false) { existing ->
-            applySyncSummariesToggle(existing, enabled)
+        var updatedRecord: SavedBookRecord? = null
+        _uiState.update { state ->
+            updatedRecord = null
+            val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            val updated = applySyncSummariesToggle(existing, enabled)
+            updatedRecord = updated
+            val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        val toPersist = updatedRecord ?: return
+        if (toPersist.audioState == AUDIO_STATE_PLAYABLE) {
+            playbackController.updateSummarySyncState(
+                bookId = bookId,
+                syncSummariesWithPlayback = enabled
+            )
+        }
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                // guard: update only sync column so playback position written by PlaybackService is preserved
+                repository.updateSummarySyncState(
+                    bookId = bookId,
+                    syncSummariesWithPlayback = enabled,
+                    updatedAtMillis = toPersist.updatedAtMillis
+                )
+            }
         }
     }
 
     fun matchSummaryBookmarkToPlayback(bookId: String) {
-        updateBook(bookId, bumpTimestamp = false) { existing ->
-            applyMatchSummaryToPlayback(existing)
+        var updatedRecord: SavedBookRecord? = null
+        _uiState.update { state ->
+            updatedRecord = null
+            val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            val updated = applyMatchSummaryToPlayback(existing)
+            updatedRecord = updated
+            val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        val toPersist = updatedRecord ?: return
+        if (toPersist.audioState == AUDIO_STATE_PLAYABLE) {
+            playbackController.updateSummarySyncState(
+                bookId = bookId,
+                highestUnlockedChapter = toPersist.highestUnlockedChapter
+            )
+        }
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                // guard: update only highestUnlockedChapter so playback position written by PlaybackService is preserved
+                repository.updateSummaryBookmarkState(
+                    bookId = bookId,
+                    highestUnlockedChapter = toPersist.highestUnlockedChapter,
+                    lastListenedChapter = null,
+                    updatedAtMillis = toPersist.updatedAtMillis
+                )
+            }
         }
     }
 

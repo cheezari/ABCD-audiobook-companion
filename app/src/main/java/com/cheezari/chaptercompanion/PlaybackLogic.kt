@@ -46,6 +46,18 @@ fun computeSyncedUnlockChapter(
     return maxOf(safeCurrent, playbackChapter)
 }
 
+fun computeSyncedUnlockOnChapterTransition(
+    currentHighestUnlocked: Int,
+    previousChapter: Int,
+    playbackChapter: Int,
+    syncEnabled: Boolean
+): Int {
+    val safeCurrent = currentHighestUnlocked.coerceAtLeast(1)
+    // product: advance only when entering a later chapter so staying in Ch. N preserves Match Chapter N
+    if (playbackChapter <= previousChapter.coerceAtLeast(1)) return safeCurrent
+    return computeSyncedUnlockChapter(safeCurrent, playbackChapter, syncEnabled)
+}
+
 fun computeAutoRewindPositionMs(
     positionMs: Long,
     pausedDurationMs: Long,

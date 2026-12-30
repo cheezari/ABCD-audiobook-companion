@@ -375,6 +375,50 @@ interface LibraryDao {
         updatedAtMillis: Long
     )
 
+    @Query(
+        """
+        UPDATE books
+        SET syncSummariesWithPlayback = :syncSummariesWithPlayback,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateSummarySyncState(
+        bookId: String,
+        syncSummariesWithPlayback: Boolean,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET highestUnlockedChapter = :highestUnlockedChapter,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateHighestUnlockedChapter(
+        bookId: String,
+        highestUnlockedChapter: Int,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE books
+        SET lastListenedChapter = :lastListenedChapter,
+            highestUnlockedChapter = :highestUnlockedChapter,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateSummaryBookmarkAndLastListened(
+        bookId: String,
+        lastListenedChapter: Int,
+        highestUnlockedChapter: Int,
+        updatedAtMillis: Long
+    )
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: String)
 

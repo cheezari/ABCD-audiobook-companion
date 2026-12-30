@@ -47,6 +47,7 @@ internal const val CMD_APPLY_SETTINGS = "com.cheezari.chaptercompanion.APPLY_SET
 internal const val CMD_SEEK_WITH_TRIGGER = "com.cheezari.chaptercompanion.SEEK_WITH_TRIGGER"
 internal const val CMD_CLEAR_ERROR = "com.cheezari.chaptercompanion.CLEAR_ERROR"
 internal const val CMD_CLEAR_BOOK = "com.cheezari.chaptercompanion.CLEAR_BOOK"
+internal const val CMD_UPDATE_SUMMARY_SYNC = "com.cheezari.chaptercompanion.UPDATE_SUMMARY_SYNC"
 
 internal const val EXTRA_BOOK_ID = "book_id"
 internal const val EXTRA_START_POSITION_MS = "start_position_ms"
@@ -60,6 +61,14 @@ internal const val EXTRA_POSITION_MS = "position_ms"
 internal const val EXTRA_TRIGGER_SOURCE = "trigger_source"
 internal const val EXTRA_ERROR_MESSAGE = "error_message"
 internal const val EXTRA_MISSING_AUDIO_BOOK_ID = "missing_audio_book_id"
+internal const val EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK = "sync_summaries_with_playback"
+internal const val EXTRA_HIGHEST_UNLOCKED_CHAPTER = "highest_unlocked_chapter"
+
+private data class PendingSummarySyncUpdate(
+    val bookId: String,
+    val syncSummariesWithPlayback: Boolean?,
+    val highestUnlockedChapter: Int?
+)
 
 private const val MAX_NOTIFICATION_ART_BYTES = 512 * 1024
 private const val CHAPTER_WATCH_INTERVAL_MS = 1_000L
@@ -80,6 +89,7 @@ class PlaybackService : MediaLibraryService() {
     private var watcherJob: Job? = null
     private var loadRequestToken: Long = 0L
     private var loadingBookId: String? = null
+    private var pendingSummarySyncUpdate: PendingSummarySyncUpdate? = null
 
     private var activeBookId: String? = null
     private var activeChapters: List<FinalChapter> = emptyList()
@@ -204,6 +214,7 @@ class PlaybackService : MediaLibraryService() {
                     .add(SessionCommand(CMD_SEEK_WITH_TRIGGER, Bundle.EMPTY))
                     .add(SessionCommand(CMD_CLEAR_ERROR, Bundle.EMPTY))
                     .add(SessionCommand(CMD_CLEAR_BOOK, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_UPDATE_SUMMARY_SYNC, Bundle.EMPTY))
                     .build()
             } else {
                 baseCommands
@@ -269,6 +280,36 @@ class PlaybackService : MediaLibraryService() {
                             SessionResult(SessionError.ERROR_BAD_VALUE)
                         )
                     clearBookIfActive(bookId)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                CMD_UPDATE_SUMMARY_SYNC -> {
+                    val bookId = args.getString(EXTRA_BOOK_ID)?.takeIf { it.isNotBlank() }
+                        ?: return Futures.immediateFuture(
+                            SessionResult(SessionError.ERROR_BAD_VALUE)
+                        )
+                    val syncUpdate = if (args.containsKey(EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK)) {
+                        args.getBoolean(EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK)
+                    } else {
+                        null
+                    }
+                    val highestUpdate = if (args.containsKey(EXTRA_HIGHEST_UNLOCKED_CHAPTER)) {
+                        args.getInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER).coerceAtLeast(1)
+                    } else {
+                        null
+                    }
+                    if (activeBookId == bookId) {
+                        syncUpdate?.let { activeSyncSummariesWithPlayback = it }
+                        highestUpdate?.let { activeHighestUnlockedChapter = it }
+                    }
+                    if (loadingBookId == bookId) {
+                        val current = pendingSummarySyncUpdate?.takeIf { it.bookId == bookId }
+                        pendingSummarySyncUpdate = PendingSummarySyncUpdate(
+                            bookId = bookId,
+                            syncSummariesWithPlayback = syncUpdate ?: current?.syncSummariesWithPlayback,
+                            highestUnlockedChapter = highestUpdate ?: current?.highestUnlockedChapter
+                        )
+                    }
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
 
@@ -482,12 +523,17 @@ class PlaybackService : MediaLibraryService() {
                 activeBookId = book.id
                 activeChapters = book.chapters
                 activeLastListenedChapter = resolveChapterIndexForPosition(book.chapters, startPositionMs)
-                activeHighestUnlockedChapter = computeSyncedUnlockChapter(
-                    currentHighestUnlocked = book.highestUnlockedChapter,
-                    playbackChapter = activeLastListenedChapter,
-                    syncEnabled = book.syncSummariesWithPlayback
-                )
+                // product: preserve saved highestUnlockedChapter on load so re-enabling sync requires Match Chapter N
+                activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
                 activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
+                val pendingSync = pendingSummarySyncUpdate?.takeIf { it.bookId == book.id }
+                pendingSummarySyncUpdate = null
+                if (pendingSync != null) {
+                    pendingSync.syncSummariesWithPlayback?.let { activeSyncSummariesWithPlayback = it }
+                    pendingSync.highestUnlockedChapter?.let {
+                        activeHighestUnlockedChapter = it.coerceAtLeast(1)
+                    }
+                }
                 // order: clear pausedAtMs before prepare/play so fresh loads never trigger auto-rewind
                 pausedAtMs = null
                 lastErrorMessage = null
@@ -514,6 +560,9 @@ class PlaybackService : MediaLibraryService() {
             } finally {
                 if (requestToken == loadRequestToken) {
                     loadingBookId = null
+                    if (pendingSummarySyncUpdate?.bookId == bookId) {
+                        pendingSummarySyncUpdate = null
+                    }
                 }
             }
         }
@@ -642,6 +691,9 @@ class PlaybackService : MediaLibraryService() {
             loadRequestToken += 1
             loadingBookId = null
         }
+        if (pendingSummarySyncUpdate?.bookId == bookId) {
+            pendingSummarySyncUpdate = null
+        }
         if (!isActive) return
         // order: clear activeBookId and hasLoadedAudio before stopping so no PAUSE event writes for a deleted book
         activeBookId = null
@@ -692,8 +744,9 @@ class PlaybackService : MediaLibraryService() {
         val safeTo = toPositionMs.coerceAtLeast(0L)
         val previousChapter = activeLastListenedChapter
         val nextChapter = resolveChapterIndexForPosition(activeChapters, safeTo)
-        val nextUnlocked = computeSyncedUnlockChapter(
+        val nextUnlocked = computeSyncedUnlockOnChapterTransition(
             currentHighestUnlocked = activeHighestUnlockedChapter,
+            previousChapter = previousChapter,
             playbackChapter = nextChapter,
             syncEnabled = activeSyncSummariesWithPlayback
         )
@@ -747,9 +800,11 @@ class PlaybackService : MediaLibraryService() {
         nowMs: Long = System.currentTimeMillis()
     ) {
         val safePos = positionMs.coerceAtLeast(0L)
+        val previousChapter = activeLastListenedChapter
         val nextChapter = resolveChapterIndexForPosition(activeChapters, safePos)
-        val nextUnlocked = computeSyncedUnlockChapter(
+        val nextUnlocked = computeSyncedUnlockOnChapterTransition(
             currentHighestUnlocked = activeHighestUnlockedChapter,
+            previousChapter = previousChapter,
             playbackChapter = nextChapter,
             syncEnabled = activeSyncSummariesWithPlayback
         )
@@ -774,9 +829,11 @@ class PlaybackService : MediaLibraryService() {
         if (!hasLoadedAudio) return
         val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
         val nowMs = System.currentTimeMillis()
+        val previousChapter = activeLastListenedChapter
         val nextChapter = resolveChapterIndexForPosition(activeChapters, posMs)
-        val nextUnlocked = computeSyncedUnlockChapter(
+        val nextUnlocked = computeSyncedUnlockOnChapterTransition(
             currentHighestUnlocked = activeHighestUnlockedChapter,
+            previousChapter = previousChapter,
             playbackChapter = nextChapter,
             syncEnabled = activeSyncSummariesWithPlayback
         )
