@@ -423,34 +423,17 @@ internal fun escapeFfmetadataValue(value: String): String {
         .replace("#", "\\#")
 }
 
-/**
- * Injects ;FFMETADATA1 chapter markers + editable title/artist tags
- * WITHOUT audio re-encoding (-c copy), preserving .mp3 or .m4b container format.
- */
-
-suspend fun injectChaptersWithoutReencodeInCache(
-    context: Context,
-    inputFile: File,
-    extension: String,
-    bookTitle: String,
-    bookAuthor: String,
-    chapters: List<FinalChapter>
-): Pair<File, String> = withContext(Dispatchers.IO) {
-    require(chapters.isNotEmpty()) { "Select at least one chapter marker before exporting." }
-    require(inputFile.exists() && inputFile.length() > 0L) { "Input file not found in cache." }
-
-    val cleanExt = extension.lowercase(Locale.US).removePrefix(".").ifBlank { "mp3" }
+internal fun buildChapterFfmetadata(
+    chapters: List<FinalChapter>,
+    totalDurationSeconds: Double?
+): String {
     val orderedChapters = chapters.sortedBy { it.startSeconds }
-    val injectorDir = ephemeralInjectorDir(context)
-    val metaFile = File(injectorDir, "ffmetadata.txt")
+    val totalDurationMs = totalDurationSeconds
+        ?.takeIf { it.isFinite() && it > 0.0 }
+        ?.let { (it * 1000.0).toLong() }
+
     val sb = StringBuilder()
     sb.appendLine(";FFMETADATA1")
-    if (bookTitle.isNotBlank()) {
-        sb.appendLine("title=${escapeFfmetadataValue(bookTitle)}")
-    }
-    if (bookAuthor.isNotBlank()) {
-        sb.appendLine("artist=${escapeFfmetadataValue(bookAuthor)}")
-    }
     sb.appendLine()
 
     orderedChapters.forEachIndexed { idx, ch ->
@@ -458,7 +441,8 @@ suspend fun injectChaptersWithoutReencodeInCache(
         val endMs = if (idx < orderedChapters.lastIndex) {
             (orderedChapters[idx + 1].startSeconds * 1000.0).toLong().coerceAtLeast(startMs + 1000L)
         } else {
-            startMs + 86_400_000L
+            // format: fall back to a 60s final chapter when total duration is unknown
+            totalDurationMs?.coerceAtLeast(startMs + 1000L) ?: (startMs + 60_000L)
         }
 
         sb.appendLine("[CHAPTER]")
@@ -469,35 +453,88 @@ suspend fun injectChaptersWithoutReencodeInCache(
         sb.appendLine()
     }
 
+    return sb.toString()
+}
+
+internal fun buildInjectChapterFfmpegArgs(
+    inputPath: String,
+    metadataPath: String,
+    outputPath: String,
+    extension: String,
+    bookTitle: String,
+    bookAuthor: String,
+    stripVideo: Boolean
+): List<String> {
+    val cleanExt = extension.lowercase(Locale.US).removePrefix(".").ifBlank { "mp3" }
+    return buildList {
+        add("-y")
+        add("-i")
+        add(inputPath)
+        add("-i")
+        add(metadataPath)
+        if (stripVideo) {
+            add("-map")
+            add("0:a")
+        }
+        // format: keep source tags from input 0 while replacing chapters from input 1
+        add("-map_metadata")
+        add("0")
+        add("-map_chapters")
+        add("1")
+        if (bookTitle.isNotBlank()) {
+            add("-metadata")
+            add("title=${bookTitle.trim()}")
+        }
+        if (bookAuthor.isNotBlank()) {
+            add("-metadata")
+            add("artist=${bookAuthor.trim()}")
+        }
+        add("-c")
+        add("copy")
+        if (cleanExt == "mp3") {
+            add("-id3v2_version")
+            add("3")
+        }
+        add(outputPath)
+    }
+}
+
+suspend fun injectChaptersWithoutReencodeInCache(
+    context: Context,
+    inputFile: File,
+    extension: String,
+    bookTitle: String,
+    bookAuthor: String,
+    chapters: List<FinalChapter>,
+    totalDurationSeconds: Double? = null
+): Pair<File, String> = withContext(Dispatchers.IO) {
+    require(chapters.isNotEmpty()) { "Select at least one chapter marker before exporting." }
+    require(inputFile.exists() && inputFile.length() > 0L) { "Input file not found in cache." }
+
+    val cleanExt = extension.lowercase(Locale.US).removePrefix(".").ifBlank { "mp3" }
+    val injectorDir = ephemeralInjectorDir(context)
+    val metaFile = File(injectorDir, "ffmetadata.txt")
+    val ffmetadataContent = buildChapterFfmetadata(
+        chapters = chapters,
+        totalDurationSeconds = totalDurationSeconds
+    )
+
     val outputFile = File(injectorDir, "chapterized_copy.$cleanExt")
     val logBuilder = StringBuilder()
 
     try {
-        metaFile.writeText(sb.toString())
+        metaFile.writeText(ffmetadataContent)
         if (outputFile.exists()) outputFile.delete()
 
-        fun buildArgs(stripVideo: Boolean): Array<String> = buildList {
-            add("-y")
-            add("-i")
-            add(inputFile.absolutePath)
-            add("-i")
-            add(metaFile.absolutePath)
-            if (stripVideo) {
-                add("-map")
-                add("0:a")
-            }
-            add("-map_metadata")
-            add("1")
-            add("-map_chapters")
-            add("1")
-            add("-c")
-            add("copy")
-            if (cleanExt == "mp3") {
-                add("-id3v2_version")
-                add("3")
-            }
-            add(outputFile.absolutePath)
-        }.toTypedArray()
+        fun buildArgs(stripVideo: Boolean): Array<String> = buildInjectChapterFfmpegArgs(
+            inputPath = inputFile.absolutePath,
+            metadataPath = metaFile.absolutePath,
+            outputPath = outputFile.absolutePath,
+            extension = cleanExt,
+            bookTitle = bookTitle,
+            bookAuthor = bookAuthor,
+            stripVideo = stripVideo
+        ).toTypedArray()
 
         var session = FFmpegKit.executeWithArguments(buildArgs(stripVideo = false))
         session.logs?.forEach { log ->

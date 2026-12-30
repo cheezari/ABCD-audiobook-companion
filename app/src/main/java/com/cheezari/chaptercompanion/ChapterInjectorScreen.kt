@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,13 +98,6 @@ fun ChapterInjectorScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pauseIdGen = remember { AtomicLong(20_000L) }
-
-    // product: always delete staged audio when the listener leaves the injector
-    DisposableEffect(Unit) {
-        onDispose {
-            clearEphemeralInjectorCache(context)
-        }
-    }
 
     var noiseDb by remember(defaultNoiseDb) { mutableIntStateOf(defaultNoiseDb) }
     var silenceSec by remember(defaultSilenceSec) { mutableIntStateOf(defaultSilenceSec) }
@@ -194,7 +186,8 @@ fun ChapterInjectorScreen(
                     extension = sourceExtension,
                     bookTitle = bookTitle.trim(),
                     bookAuthor = bookAuthor.trim(),
-                    chapters = previewChapters
+                    chapters = previewChapters,
+                    totalDurationSeconds = totalDurationSeconds
                 )
                 onFfmpegLog(log)
                 onExportReady(

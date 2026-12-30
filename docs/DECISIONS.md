@@ -2,6 +2,18 @@
 
 Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
 
+## 2026-12-30 — Room `2.8.5` with KSP `2.3.16` and backup-excluded secrets prefs
+
+- **Decision:** Add Room `2.8.5` with KSP `2.3.16` (no `org.jetbrains.kotlin.android` or `kapt`) on AGP `9.5.3` built-in Kotlin, isolate `openRouterApiKey` in `abcd_secrets.xml` excluded from both Android backup XML files, and add test-only `org.json:json:20240303` for JVM unit tests.
+- **Reason:** AGP `9.5.3` breaks `kapt`; moving the API key to `abcd_secrets.xml` keeps cloud backups and device transfers secret-free; test-only `org.json` replaces Android SDK stubs under `unitTests.isReturnDefaultValues = true` with zero APK bytes.
+- **What we rejected:** Using `kapt` (incompatible with AGP `9.5.3`) and leaving `openrouter_api_key` in `abcd_prefs`.
+
+## 2026-12-29 — Build Media3 playback, Hardcover sync, and Android Auto into ABCD
+
+- **Decision:** Add Media3 (`MediaLibraryService`), Room storage, percentage-based Hardcover sync, SAF folder scanning, multi-file MP3 books, and Android Auto into ABCD in phases (`P0`–`P4`).
+- **Reason:** Avoids GPLv3 copyleft and avoids porting ABCD's Compose UI, FFmpegKit injector, and summaries into Voice's multi-module Metro codebase. Audiobookshelf streaming and Syncthing sync are non-goals.
+- **What we rejected:** Forking `PaulWoitaschek/Voice` (high port cost and GPLv3) and bridging Voice via `MediaController` or a notification listener (fragile and missing clean chapter indices).
+
 ## 2026-12-26 — Structured release notes from annotated tags (`8bf770b`)
 
 - **Decision:** Put a `### What's New` bullet list in annotated tag messages (`git tag -a vX.Y.Z`). Let `.github/workflows/release.yml` append the generated changelog automatically.

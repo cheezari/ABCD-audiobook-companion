@@ -12,6 +12,35 @@ import java.util.concurrent.TimeUnit
 
 private val baseOpenRouterHttpClient: OkHttpClient by lazy { OkHttpClient() }
 
+class IncompleteSummaryException(message: String) : RuntimeException(message)
+
+internal fun parseOpenRouterSummaryResponse(bodyStr: String): String {
+    val json = JSONObject(bodyStr)
+    val choices = json.optJSONArray("choices")
+        ?: throw IncompleteSummaryException("Model returned no summary.")
+    val firstChoice = choices.optJSONObject(0)
+        ?: throw IncompleteSummaryException("Model returned no summary.")
+    val message = firstChoice.optJSONObject("message")
+        ?: throw IncompleteSummaryException("Model returned no summary.")
+    if (firstChoice.optString("finish_reason") == "length") {
+        throw IncompleteSummaryException("Model stopped early (response cut off). Keeping previous summary.")
+    }
+    val rawContent = message.opt("content")
+    val text = when (rawContent) {
+        is String -> rawContent
+        is JSONArray -> buildList {
+            for (i in 0 until rawContent.length()) {
+                val partText = rawContent.optJSONObject(i)?.optString("text")
+                if (!partText.isNullOrBlank()) add(partText)
+            }
+        }.joinToString("\n")
+        else -> ""
+    }
+    return text.trim().ifBlank {
+        throw IncompleteSummaryException("Model returned an empty summary.")
+    }
+}
+
 suspend fun fetchOpenRouterChapterSummaries(
     apiKey: String,
     useFreeApisOnly: Boolean,
@@ -64,21 +93,6 @@ suspend fun fetchOpenRouterChapterSummaries(
         if (!response.isSuccessful) {
             throw RuntimeException("HTTP ${response.code}: $bodyStr")
         }
-        val json = JSONObject(bodyStr)
-        val choices = json.optJSONArray("choices") ?: return@withContext "No summary returned."
-        val firstChoice = choices.optJSONObject(0) ?: return@withContext "No summary returned."
-        val message = firstChoice.optJSONObject("message") ?: return@withContext "No summary returned."
-        val rawContent = message.opt("content")
-        val text = when (rawContent) {
-            is String -> rawContent
-            is JSONArray -> buildList {
-                for (i in 0 until rawContent.length()) {
-                    val partText = rawContent.optJSONObject(i)?.optString("text")
-                    if (!partText.isNullOrBlank()) add(partText)
-                }
-            }.joinToString("\n")
-            else -> ""
-        }
-        text.trim().ifBlank { "No summary returned." }
+        parseOpenRouterSummaryResponse(bodyStr)
     }
 }

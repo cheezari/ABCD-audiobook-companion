@@ -22,8 +22,85 @@ class AppSettingsTest {
             lastError = "mux failed"
         )
         assertTrue(report.contains("Format: m4b | Chapters: 12"))
+        assertTrue(report.contains("Status: Export error"))
         assertTrue(report.contains("mux failed"))
         assertTrue(report.contains("stream copy ok"))
+    }
+
+    @Test
+    fun formatDiagnosticReportRedactsPrivateDetails() {
+        val rawLog = """
+            Input #0, mov,mp4, from '/storage/emulated/0/Audiobooks/Secret Book.m4b':
+              Metadata:
+                title           : Secret Book Title
+                artist          : Private Author
+                album           : Private Series
+            Stream mapping:
+              Stream #0:0 -> #0:0 (copy)
+            Output #0, mp3, to '/data/user/0/com.cheezari.chaptercompanion/cache/ephemeral_injector/out.mp3':
+        """.trimIndent()
+        val rawError = "Failed opening content://com.android.externalstorage/Secret%20Book.m4b with key sk-or-v1-abc123def456"
+
+        val report = formatDiagnosticReport(
+            status = "Export error",
+            sourceExtension = "m4b",
+            chapterCount = 12,
+            ffmpegLog = rawLog,
+            lastError = rawError
+        )
+
+        assertTrue(report.contains("Format: m4b | Chapters: 12"))
+        assertTrue(!report.contains("Secret Book"))
+        assertTrue(!report.contains("Private Author"))
+        assertTrue(!report.contains("Private Series"))
+        assertTrue(!report.contains("/storage/emulated/0/"))
+        assertTrue(!report.contains("/data/user/0/"))
+        assertTrue(!report.contains("content://com.android"))
+        assertTrue(!report.contains("sk-or-v1-"))
+        assertTrue(report.contains("Stream #0:0 -> #0:0 (copy)"))
+    }
+
+    @Test
+    fun redactDiagnosticTextCoversAllPathsKeysAndMetadata() {
+        val raw = """
+            Failed reading file:///sdcard/Books/MyBook.m4b
+            Paths: /sdcard/Music/a.mp3 /mnt/media_rw/b.m4b /proc/123/fd/4
+            Token: sk-or-v1-xyz_987
+              ALBUM_ARTIST=Secret Narrator
+              Composer: Secret Composer
+              comment : Private Note
+              author: Jane Doe
+              description = Secret plot
+              Synopsis: Ending twist
+        """.trimIndent()
+
+        val redacted = redactDiagnosticText(raw)
+
+        assertTrue(redacted.contains("Failed reading [REDACTED_PATH]"))
+        assertTrue(!redacted.contains("file://"))
+        assertTrue(!redacted.contains("/sdcard/"))
+        assertTrue(!redacted.contains("/mnt/"))
+        assertTrue(!redacted.contains("/proc/"))
+        assertTrue(redacted.contains("Token: [REDACTED_KEY]"))
+        assertTrue(!redacted.contains("sk-or-"))
+        assertTrue(!redacted.contains("Secret Narrator"))
+        assertTrue(!redacted.contains("Secret Composer"))
+        assertTrue(!redacted.contains("Private Note"))
+        assertTrue(!redacted.contains("Jane Doe"))
+        assertTrue(!redacted.contains("Secret plot"))
+        assertTrue(!redacted.contains("Ending twist"))
+        assertTrue(redacted.contains("ALBUM_ARTIST= [REDACTED]"))
+        assertTrue(redacted.contains("Composer: [REDACTED]"))
+        assertTrue(redacted.contains("Synopsis: [REDACTED]"))
+
+        val report = formatDiagnosticReport(
+            status = "Failed at /storage/emulated/0/book.m4b",
+            sourceExtension = "m4b",
+            chapterCount = 1,
+            ffmpegLog = "",
+            lastError = ""
+        )
+        assertTrue(report.contains("Status: Failed at [REDACTED_PATH]"))
     }
 
     @Test
@@ -85,5 +162,14 @@ class AppSettingsTest {
         val withoutAuthor = buildExternalAiSummaryPrompt(title = "Dune", author = "  ")
         assertTrue(withoutAuthor.contains(""""Dune" for my audiobook companion app."""))
         assertTrue(!withoutAuthor.contains(""""Dune" by """))
+    }
+
+    @Test
+    fun resolveMigratedSecretPrefersNewStoreAndFlagsLegacyCleanup() {
+        assertEquals(Pair("new-key", true), resolveMigratedSecret("new-key", "old-key"))
+        assertEquals(Pair("old-key", true), resolveMigratedSecret("", "old-key"))
+        assertEquals(Pair("old-key", true), resolveMigratedSecret(null, "old-key"))
+        assertEquals(Pair("new-key", false), resolveMigratedSecret("new-key", null))
+        assertEquals(Pair("", false), resolveMigratedSecret(null, null))
     }
 }

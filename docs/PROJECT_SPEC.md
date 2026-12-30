@@ -30,3 +30,4 @@
 - Backlog: [docs/BACKLOG.md](BACKLOG.md).
 - Decisions: [docs/DECISIONS.md](DECISIONS.md).
 - Detailed redesign spec: [docs/superpowers/specs/2026-12-26-voice-redesign-design.md](superpowers/specs/2026-12-26-voice-redesign-design.md).
+- Planned player and Hardcover overhaul spec: [docs/superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md).

@@ -21,6 +21,19 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+const val AUDIO_STATE_PLAYABLE = "PLAYABLE"
+const val AUDIO_STATE_SUMMARY_ONLY = "SUMMARY_ONLY"
+internal const val LEGACY_LIBRARY_FILE_NAME = "abcd_library_books.json"
+
+private fun normalizeAudioState(raw: String): String {
+    return if (raw == AUDIO_STATE_PLAYABLE) AUDIO_STATE_PLAYABLE else AUDIO_STATE_SUMMARY_ONLY
+}
+
+sealed interface LegacyLibraryParseResult {
+    data class Success(val books: List<SavedBookRecord>) : LegacyLibraryParseResult
+    data class Corrupt(val reason: String) : LegacyLibraryParseResult
+}
+
 data class ExportRecord(
     val id: String,
     val exportedAtMillis: Long,
@@ -42,7 +55,11 @@ data class SavedBookRecord(
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val totalDurationSeconds: Double? = null,
     val listeningSpeedOverride: Float? = null,
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    val audioState: String = AUDIO_STATE_SUMMARY_ONLY,
+    val currentPositionMs: Long = 0L,
+    val highestUnlockedChapter: Int = lastListenedChapter,
+    val syncSummariesWithPlayback: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -55,6 +72,10 @@ data class SavedBookRecord(
         put("savedSummaryText", savedSummaryText)
         put("updatedAtMillis", updatedAtMillis)
         put("isRead", isRead)
+        put("audioState", normalizeAudioState(audioState))
+        put("currentPositionMs", currentPositionMs.coerceAtLeast(0L))
+        put("highestUnlockedChapter", highestUnlockedChapter.coerceAtLeast(1))
+        put("syncSummariesWithPlayback", syncSummariesWithPlayback)
         if (totalDurationSeconds != null && totalDurationSeconds.isFinite() && totalDurationSeconds > 0.0) {
             put("totalDurationSeconds", totalDurationSeconds)
         }
@@ -121,6 +142,15 @@ data class SavedBookRecord(
                 }
             }
 
+            val parsedLastListenedChapter = obj.optInt("lastListenedChapter", 1).coerceAtLeast(1)
+            val parsedHighestUnlockedChapter = if (
+                obj.has("highestUnlockedChapter") && !obj.isNull("highestUnlockedChapter")
+            ) {
+                obj.optInt("highestUnlockedChapter", parsedLastListenedChapter).coerceAtLeast(1)
+            } else {
+                parsedLastListenedChapter
+            }
+
             return SavedBookRecord(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 title = obj.optString("title", "Untitled Book"),
@@ -128,7 +158,7 @@ data class SavedBookRecord(
                 sourceFileName = obj.optString("sourceFileName", ""),
                 sourceExtension = obj.optString("sourceExtension", "mp3"),
                 coverFilePath = obj.optString("coverFilePath", ""),
-                lastListenedChapter = obj.optInt("lastListenedChapter", 1).coerceAtLeast(1),
+                lastListenedChapter = parsedLastListenedChapter,
                 savedSummaryText = obj.optString("savedSummaryText", ""),
                 chapters = parsedChapters,
                 exportHistory = parsedHistory,
@@ -146,7 +176,11 @@ data class SavedBookRecord(
                 } else {
                     null
                 },
-                isRead = obj.optBoolean("isRead", false)
+                isRead = obj.optBoolean("isRead", false),
+                audioState = normalizeAudioState(obj.optString("audioState", AUDIO_STATE_SUMMARY_ONLY)),
+                currentPositionMs = obj.optLong("currentPositionMs", 0L).coerceAtLeast(0L),
+                highestUnlockedChapter = parsedHighestUnlockedChapter,
+                syncSummariesWithPlayback = obj.optBoolean("syncSummariesWithPlayback", true)
             )
         }
     }
@@ -229,8 +263,26 @@ fun formatLibraryImportSummary(result: LibraryImportMergeResult): String {
 
 private val baseHttpClient: OkHttpClient by lazy { OkHttpClient() }
 
+fun parseLegacyLibraryJson(rawText: String): LegacyLibraryParseResult {
+    if (rawText.isBlank()) return LegacyLibraryParseResult.Success(emptyList())
+    return try {
+        val array = JSONArray(rawText)
+        val books = buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i)
+                    ?: return LegacyLibraryParseResult.Corrupt("Book entry at index $i is not a JSON object.")
+                add(SavedBookRecord.fromJson(obj))
+            }
+        }.sortedByDescending { it.updatedAtMillis }
+        LegacyLibraryParseResult.Success(books)
+    } catch (e: Exception) {
+        // guard: omit exception text because org.json errors can echo book titles or summaries
+        LegacyLibraryParseResult.Corrupt("Legacy library JSON could not be parsed (${e.javaClass.simpleName}).")
+    }
+}
+
 private fun libraryFile(context: Context): File =
-    File(context.filesDir, "abcd_library_books.json")
+    File(context.filesDir, LEGACY_LIBRARY_FILE_NAME)
 
 private fun coversDir(context: Context): File =
     File(context.filesDir, "book_covers").apply { mkdirs() }
@@ -239,16 +291,11 @@ fun loadSavedBooks(context: Context): List<SavedBookRecord> {
     val file = libraryFile(context)
     if (!file.exists()) return emptyList()
     return try {
-        val text = file.readText()
-        if (text.isBlank()) return emptyList()
-        val array = JSONArray(text)
-        buildList {
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                add(SavedBookRecord.fromJson(obj))
-            }
-        }.sortedByDescending { it.updatedAtMillis }
-    } catch (_: Throwable) {
+        when (val result = parseLegacyLibraryJson(file.readText())) {
+            is LegacyLibraryParseResult.Success -> result.books
+            is LegacyLibraryParseResult.Corrupt -> emptyList()
+        }
+    } catch (_: Exception) {
         emptyList()
     }
 }

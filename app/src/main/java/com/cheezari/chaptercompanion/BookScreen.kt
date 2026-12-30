@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -102,6 +103,7 @@ fun BookScreen(
     var showActionsSheet by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
     var showConfirmDelete by remember { mutableStateOf(false) }
+    var showConfirmRefreshSummary by remember(book.id) { mutableStateOf(false) }
     var showEditSummaryDialog by remember(book.id) { mutableStateOf(false) }
     var draftSummary by remember(book.id) { mutableStateOf(book.savedSummaryText) }
     var draftTitle by remember(book.id, book.title) { mutableStateOf(book.title) }
@@ -313,7 +315,13 @@ fun BookScreen(
                             )
                             Row {
                                 IconButton(
-                                    onClick = { onGenerateSummary(book.id) },
+                                    onClick = {
+                                        if (book.savedSummaryText.isNotBlank()) {
+                                            showConfirmRefreshSummary = true
+                                        } else {
+                                            onGenerateSummary(book.id)
+                                        }
+                                    },
                                     enabled = !isBusy,
                                     modifier = Modifier.size(48.dp)
                                 ) {
@@ -703,6 +711,30 @@ fun BookScreen(
                     }
                 }
             }
+        }
+
+        if (showConfirmRefreshSummary) {
+            // guard: confirm before overwriting an existing saved summary
+            AlertDialog(
+                onDismissRequest = { showConfirmRefreshSummary = false },
+                title = { Text("Replace existing summary?") },
+                text = { Text("Refreshing will replace the saved summary for this book.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmRefreshSummary = false
+                            onGenerateSummary(book.id)
+                        }
+                    ) {
+                        Text("Replace")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showConfirmRefreshSummary = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
     }
 }

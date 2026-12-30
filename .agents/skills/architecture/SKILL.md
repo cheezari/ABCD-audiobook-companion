@@ -13,7 +13,8 @@ ABCD is currently one Android module (`:app`) in package `com.cheezari.chapterco
 
 | File | Responsibility |
 |---|---|
-| `MainActivity.kt` | App entry point (`ChapterDecoderRoot`), screen navigation (`Library`, `Book`, `ChapterInjector`, `Settings`), SAF launchers, backup/update orchestration, and cache sweep. |
+| `MainActivity.kt` | Activity lifecycle, Compose root (`ChapterDecoderRoot`), `AbcdTheme`, `BackHandler`, snackbar/install events, and SAF launchers forwarding to `AbcdAppViewModel`. |
+| `AbcdAppViewModel.kt` | Screen navigation state (`SavedStateHandle`), injector staging lifecycle, library/summary/backup/update orchestration, and startup Room migration. |
 | `LibraryScreen.kt` | Home screen with search pill, hero card, swipe actions, Read section, Add Book sheet, and Book Actions sheet. |
 | `BookScreen.kt` | Cover-tinted book page with metadata pills, listening speed sheet, summary generation, full-screen Edit Summary dialog (`Copy Prompt`, `Paste`, `Clear` with Undo), and spoiler-safe summary pager. |
 | `ChapterInjectorScreen.kt` | Standalone ephemeral silence-detection, marker editing, and lossless export tool. |
@@ -21,8 +22,10 @@ ABCD is currently one Android module (`:app`) in package `com.cheezari.chapterco
 | `ExpressiveComponents.kt` | Shared Material 3 UI primitives and `ListeningSpeedSheet`. |
 | `ChapterEngine.kt` | Metadata probing (`FFprobeKit`), speed math, silence detection, timestamp parsing, sequential numbering, and lossless MP3/M4B muxing. |
 | `SpoilerSafeSummaryViewer.kt` | Summary parsing (strips `**`, intro chatter, and code fences), chapter duration matching, quick-jump menu, and spoiler-gated `HorizontalPager`. |
-| `LibraryStore.kt` | Local JSON persistence (`abcd_library_books.json`), JSON backup export/import, cover caching, Open Library cover fetch, and cache size/cleanup helpers. |
-| `AppSettings.kt` | `AppPreferencesState`, OpenRouter and external AI prompt builders, SharedPreferences load/save, retry helper, clipboard read/write, and diagnostic report formatting. |
+| `AbcdDatabase.kt` | Room database (`AbcdDatabase`), entities (`Book`, `BookFile`, `BookChapter`, `ListeningEvent`, `HardcoverLink`, `PendingSync`, `ExportRecord`), and DAOs. |
+| `LibraryRepository.kt` | Room persistence facade, transactional saves, and safe first-launch migration from `abcd_library_books.json`. |
+| `LibraryStore.kt` | Library data models, legacy JSON parser (`LegacyLibraryParseResult`), JSON backup export/import, cover caching, Open Library cover fetch, and cache size/cleanup helpers. |
+| `AppSettings.kt` | `AppPreferencesState`, OpenRouter and external AI prompt builders, SharedPreferences load/save (with backup-excluded `abcd_secrets`), retry helper, clipboard read/write, and redacted diagnostic report formatting. |
 | `OpenRouterClient.kt` | OpenRouter chat-completions client (`temperature = 0.3`, system/user messages). |
 | `AppUpdater.kt` | GitHub Releases update checker, APK downloader, and package installer helper. |
 | `Theme.kt` | `AbcdTheme`, scoped `CoverTheme`, `ExpressiveMotion`, `ExpressiveShapes`, typography, `bouncyPress`, `tabular()`, `bookText()`, and cached Palette cover-seed extraction. |

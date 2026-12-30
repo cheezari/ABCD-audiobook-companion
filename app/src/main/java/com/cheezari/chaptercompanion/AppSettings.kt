@@ -163,8 +163,30 @@ data class AppPreferencesState(
     val betaUpdatesEnabled: Boolean = false
 )
 
+const val APP_PREFS_NAME = "abcd_prefs"
+// mirror: backup_rules.xml and data_extraction_rules.xml exclude abcd_secrets.xml from backups.
+const val SECRETS_PREFS_NAME = "abcd_secrets"
+private const val KEY_OPENROUTER_API_KEY = "openrouter_api_key"
+
+internal fun resolveMigratedSecret(secretValue: String?, legacyValue: String?): Pair<String, Boolean> {
+    val resolved = secretValue?.trim().orEmpty().ifEmpty { legacyValue?.trim().orEmpty() }
+    return resolved to (legacyValue != null)
+}
+
 fun loadAppPreferences(context: Context): AppPreferencesState {
-    val prefs = context.getSharedPreferences("abcd_prefs", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    val secretPrefs = context.getSharedPreferences(SECRETS_PREFS_NAME, Context.MODE_PRIVATE)
+    val (openRouterApiKey, shouldRemoveLegacy) = resolveMigratedSecret(
+        secretValue = secretPrefs.getString(KEY_OPENROUTER_API_KEY, null),
+        legacyValue = prefs.getString(KEY_OPENROUTER_API_KEY, null)
+    )
+    if (shouldRemoveLegacy) {
+        if (openRouterApiKey.isNotBlank()) {
+            secretPrefs.edit().putString(KEY_OPENROUTER_API_KEY, openRouterApiKey).apply()
+        }
+        prefs.edit().remove(KEY_OPENROUTER_API_KEY).apply()
+    }
+
     val themeName = prefs.getString("theme_mode", ThemeModeOption.SYSTEM.name)
     val themeMode = runCatching { ThemeModeOption.valueOf(themeName ?: "") }
         .getOrDefault(ThemeModeOption.SYSTEM)
@@ -178,7 +200,7 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
         .getOrDefault(SummaryPromptStyle.BULLETS)
 
     return AppPreferencesState(
-        openRouterApiKey = prefs.getString("openrouter_api_key", "") ?: "",
+        openRouterApiKey = openRouterApiKey,
         useFreeApisOnly = prefs.getBoolean("use_free_apis_only", true),
         summaryPromptStyle = summaryPromptStyle,
         customSummaryPrompt = prefs.getString("custom_summary_prompt", "") ?: "",
@@ -196,9 +218,14 @@ fun loadAppPreferences(context: Context): AppPreferencesState {
 }
 
 fun saveAppPreferences(context: Context, state: AppPreferencesState) {
-    val prefs = context.getSharedPreferences("abcd_prefs", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
+    val secretPrefs = context.getSharedPreferences(SECRETS_PREFS_NAME, Context.MODE_PRIVATE)
+    val trimmedKey = state.openRouterApiKey.trim()
+    secretPrefs.edit().apply {
+        if (trimmedKey.isEmpty()) remove(KEY_OPENROUTER_API_KEY) else putString(KEY_OPENROUTER_API_KEY, trimmedKey)
+    }.apply()
     prefs.edit()
-        .putString("openrouter_api_key", state.openRouterApiKey.trim())
+        .remove(KEY_OPENROUTER_API_KEY)
         .putBoolean("use_free_apis_only", state.useFreeApisOnly)
         .putString("summary_prompt_style", state.summaryPromptStyle.name)
         .putString("custom_summary_prompt", state.customSummaryPrompt.trim())
@@ -273,6 +300,28 @@ suspend fun <T> executeWithRetry(
     throw lastError ?: RuntimeException("Operation failed after $safeMaxRetries attempts.")
 }
 
+private val OPENROUTER_KEY_REGEX = Regex("""sk-or-[A-Za-z0-9_-]+""")
+private val CONTENT_URI_REGEX = Regex("""content://[^\s'"]+""")
+private val FILE_URI_REGEX = Regex("""file://[^\s'"]+""")
+private val DEVICE_PATH_REGEX = Regex("""/(?:storage|sdcard|data|mnt|proc)/[^\s'":]+""")
+private val FFMPEG_QUOTED_PATH_REGEX = Regex("""\b(from|to)\s+'[^']*'""", RegexOption.IGNORE_CASE)
+private val METADATA_LINE_REGEX = Regex(
+    """^(\s*(?:title|artist|album|album_artist|composer|comment|author|description|synopsis)\s*[:=])[^\r\n]*$""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
+)
+
+fun redactDiagnosticText(raw: String): String {
+    if (raw.isEmpty()) return raw
+    // order: redact quoted FFmpeg paths before bare paths so spaces inside filenames do not leak.
+    return raw
+        .replace(FFMPEG_QUOTED_PATH_REGEX) { "${it.groupValues[1]} '[REDACTED_PATH]'" }
+        .replace(OPENROUTER_KEY_REGEX, "[REDACTED_KEY]")
+        .replace(CONTENT_URI_REGEX, "[REDACTED_URI]")
+        .replace(FILE_URI_REGEX, "[REDACTED_PATH]")
+        .replace(DEVICE_PATH_REGEX, "[REDACTED_PATH]")
+        .replace(METADATA_LINE_REGEX) { "${it.groupValues[1]} [REDACTED]" }
+}
+
 fun formatDiagnosticReport(
     status: String,
     sourceExtension: String,
@@ -281,18 +330,22 @@ fun formatDiagnosticReport(
     lastError: String
 ): String {
     val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+    val safeStatus = redactDiagnosticText(status)
+    val safeError = redactDiagnosticText(lastError.trim())
+    // guard: redact before tail truncation so a boundary cut never leaves a partial key or path suffix.
+    val safeLogTail = redactDiagnosticText(ffmpegLog.trim()).takeLast(2500)
     return buildString {
         appendLine("ABCD - Audiobook Chapter Decoder Diagnostic Report")
         appendLine("Generated: $timestamp")
         appendLine("Format: ${sourceExtension.lowercase(Locale.US).ifBlank { "none" }} | Chapters: $chapterCount")
-        appendLine("Status: $status")
-        if (lastError.isNotBlank()) {
+        appendLine("Status: $safeStatus")
+        if (safeError.isNotBlank()) {
             appendLine("--- Last Error ---")
-            appendLine(lastError.trim())
+            appendLine(safeError)
         }
-        if (ffmpegLog.isNotBlank()) {
+        if (safeLogTail.isNotBlank()) {
             appendLine("--- FFmpeg Log (Tail) ---")
-            appendLine(ffmpegLog.trim().takeLast(2500))
+            appendLine(safeLogTail)
         }
     }
 }

@@ -1,0 +1,128 @@
+package com.cheezari.chaptercompanion
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AbcdAppViewModelTest {
+
+    @Test
+    fun encodeAndDecodeAppScreenPreservesBookAndInjectorTargets() {
+        val libraryEncoded = encodeAppScreen(AppScreen.Library)
+        assertEquals(AppScreen.Library, decodeAppScreen(libraryEncoded.screenType, libraryEncoded.bookId))
+
+        val bookEncoded = encodeAppScreen(AppScreen.Book("book-42"))
+        assertEquals(AppScreen.Book("book-42"), decodeAppScreen(bookEncoded.screenType, bookEncoded.bookId))
+
+        val targetedInjector = encodeAppScreen(AppScreen.ChapterInjector("book-99"))
+        assertEquals(
+            AppScreen.ChapterInjector("book-99"),
+            decodeAppScreen(targetedInjector.screenType, targetedInjector.bookId)
+        )
+
+        val standaloneInjector = encodeAppScreen(AppScreen.ChapterInjector(null))
+        assertEquals(
+            AppScreen.ChapterInjector(null),
+            decodeAppScreen(standaloneInjector.screenType, standaloneInjector.bookId)
+        )
+
+        val settingsEncoded = encodeAppScreen(AppScreen.Settings)
+        assertEquals(AppScreen.Settings, decodeAppScreen(settingsEncoded.screenType, settingsEncoded.bookId))
+
+        assertEquals(AppScreen.Library, decodeAppScreen(bookEncoded.screenType, ""))
+        assertEquals(AppScreen.Library, decodeAppScreen(null, null))
+        assertEquals(AppScreen.Library, decodeAppScreen("unknown", "book-1"))
+    }
+
+    @Test
+    fun exitInjectorClearsStagingAndReturnsToLibrary() {
+        val transition = exitInjectorTransition()
+
+        assertEquals(AppScreen.Library, transition.screen)
+        assertNull(transition.injector.stagedInputPath)
+        assertNull(transition.injector.stagedOutputPath)
+        assertEquals("", transition.injector.fileName)
+        assertEquals("mp3", transition.injector.sourceExtension)
+        assertEquals("", transition.injector.title)
+        assertEquals("", transition.injector.author)
+        assertNull(transition.injector.totalDurationSeconds)
+        assertNull(transition.injector.coverBytes)
+        assertTrue(transition.injector.lastExportedChapters.isEmpty())
+        assertTrue(transition.shouldDeleteStagedCache)
+    }
+
+    @Test
+    fun configurationChangeDoesNotMarkStagingForDeletion() {
+        assertFalse(shouldClearInjectorCacheOnColdStart(hasSavedInstanceState = true))
+        assertTrue(shouldClearInjectorCacheOnColdStart(hasSavedInstanceState = false))
+    }
+
+    @Test
+    fun resolveRestoredScreenFallsBackOnlyWhenBookIsMissing() {
+        val book = SavedBookRecord(id = "book-1", title = "Dune", author = "Frank Herbert")
+
+        assertEquals(
+            AppScreen.Book("book-1"),
+            resolveRestoredScreen(AppScreen.Book("book-1"), listOf(book))
+        )
+        assertEquals(
+            AppScreen.Library,
+            resolveRestoredScreen(AppScreen.Book("missing"), listOf(book))
+        )
+        assertEquals(
+            AppScreen.ChapterInjector("book-1"),
+            resolveRestoredScreen(AppScreen.ChapterInjector("book-1"), emptyList())
+        )
+        assertEquals(
+            AppScreen.Settings,
+            resolveRestoredScreen(AppScreen.Settings, emptyList())
+        )
+    }
+
+    @Test
+    fun injectorStagingStateUsesContentEqualityForCoverBytes() {
+        val first = InjectorStagingState(
+            stagedInputPath = "/cache/ephemeral_injector/input_a.m4b",
+            coverBytes = byteArrayOf(1, 2, 3)
+        )
+        val second = InjectorStagingState(
+            stagedInputPath = "/cache/ephemeral_injector/input_a.m4b",
+            coverBytes = byteArrayOf(1, 2, 3)
+        )
+
+        assertEquals(first, second)
+        assertEquals(first.hashCode(), second.hashCode())
+    }
+
+    @Test
+    fun reconcileRestoredInjectorPathsClearsMissingAndKeepsNewPick() {
+        val unchanged = InjectorStagingState(
+            stagedInputPath = "/cache/old_in.m4b",
+            stagedOutputPath = "/cache/old_out.m4b"
+        )
+        val pruned = reconcileRestoredInjectorPaths(
+            current = unchanged,
+            initialInputPath = "/cache/old_in.m4b",
+            initialOutputPath = "/cache/old_out.m4b",
+            inputExists = false,
+            outputExists = true
+        )
+        assertNull(pruned.stagedInputPath)
+        assertEquals("/cache/old_out.m4b", pruned.stagedOutputPath)
+
+        val replaced = InjectorStagingState(
+            stagedInputPath = "/cache/new_in.m4b",
+            stagedOutputPath = null
+        )
+        val preserved = reconcileRestoredInjectorPaths(
+            current = replaced,
+            initialInputPath = "/cache/old_in.m4b",
+            initialOutputPath = "/cache/old_out.m4b",
+            inputExists = false,
+            outputExists = false
+        )
+        assertEquals("/cache/new_in.m4b", preserved.stagedInputPath)
+    }
+}
