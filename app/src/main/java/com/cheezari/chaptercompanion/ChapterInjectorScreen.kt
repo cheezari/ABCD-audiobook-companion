@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
@@ -76,6 +77,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
@@ -131,6 +135,81 @@ fun ChapterInjectorScreen(
     bookTitle: String,
     bookAuthor: String,
     totalDurationSeconds: Double?,
+    initialChapters: List<FinalChapter>,
+    isStagingFile: Boolean,
+    lastExportedChapters: List<FinalChapter>,
+    hasOpenRouterApiKey: Boolean,
+    expectedChapterCount: ExpectedChapterCountResult?,
+    isLookingUpChapterCount: Boolean,
+    isExternalBusy: Boolean,
+    pendingAttachExport: PendingAttachExport?,
+    onBack: () -> Unit,
+    onPickAudiobookFile: () -> Unit,
+    onUpdateMetadata: (String, String) -> Unit,
+    onLookupExpectedChapterCount: () -> Unit,
+    onPauseLibraryPlayback: () -> Unit,
+    onExportReady: (File, List<FinalChapter>, String, String, String) -> Unit,
+    onSaveChaptersToLibrary: (List<FinalChapter>, Double?) -> Unit,
+    onConfirmAttachExport: () -> Unit,
+    onDismissAttachExport: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    onFfmpegLog: (String) -> Unit,
+    onError: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val initialReviewState = remember(stagedFile, initialChapters) {
+        if (stagedFile != null && initialChapters.isNotEmpty()) {
+            fromExistingChapters(initialChapters)
+        } else {
+            ChapterFlagReviewState(emptyList(), 0)
+        }
+    }
+    ChapterInjectorScreenContent(
+        defaultNoiseDb = defaultNoiseDb,
+        defaultSilenceSec = defaultSilenceSec,
+        stagedFile = stagedFile,
+        fileName = fileName,
+        sourceExtension = sourceExtension,
+        bookTitle = bookTitle,
+        bookAuthor = bookAuthor,
+        totalDurationSeconds = totalDurationSeconds,
+        initialReviewState = initialReviewState,
+        isStagingFile = isStagingFile,
+        lastExportedChapters = lastExportedChapters,
+        hasOpenRouterApiKey = hasOpenRouterApiKey,
+        expectedChapterCount = expectedChapterCount,
+        isLookingUpChapterCount = isLookingUpChapterCount,
+        isExternalBusy = isExternalBusy,
+        pendingAttachExport = pendingAttachExport,
+        onBack = onBack,
+        onPickAudiobookFile = onPickAudiobookFile,
+        onUpdateMetadata = onUpdateMetadata,
+        onLookupExpectedChapterCount = onLookupExpectedChapterCount,
+        onPauseLibraryPlayback = onPauseLibraryPlayback,
+        onExportReady = onExportReady,
+        onSaveChaptersToLibrary = onSaveChaptersToLibrary,
+        onConfirmAttachExport = onConfirmAttachExport,
+        onDismissAttachExport = onDismissAttachExport,
+        onShowMessage = onShowMessage,
+        onFfmpegLog = onFfmpegLog,
+        onError = onError,
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChapterInjectorScreenContent(
+    defaultNoiseDb: Int,
+    defaultSilenceSec: Int,
+    stagedFile: File?,
+    fileName: String,
+    sourceExtension: String,
+    bookTitle: String,
+    bookAuthor: String,
+    totalDurationSeconds: Double?,
+    initialReviewState: ChapterFlagReviewState,
+    isStagingFile: Boolean,
     lastExportedChapters: List<FinalChapter>,
     hasOpenRouterApiKey: Boolean,
     expectedChapterCount: ExpectedChapterCountResult?,
@@ -154,12 +233,27 @@ fun ChapterInjectorScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val pauseIdGen = remember { AtomicLong(20_000L) }
+    val pauseIdGen = remember(stagedFile) {
+        AtomicLong(maxOf(20_000L, (initialReviewState.flags.maxOfOrNull { it.id } ?: 0L) + 1L))
+    }
 
     var noiseDb by remember(defaultNoiseDb) { mutableIntStateOf(defaultNoiseDb) }
     var silenceSec by remember(defaultSilenceSec) { mutableIntStateOf(defaultSilenceSec) }
-    var reviewState by remember(stagedFile) { mutableStateOf(ChapterFlagReviewState(emptyList(), 0)) }
-    var pauseMetaById by remember(stagedFile) { mutableStateOf<Map<Long, SilencePause>>(emptyMap()) }
+    var reviewState by remember(stagedFile, initialReviewState) { mutableStateOf(initialReviewState) }
+    var pauseMetaById by remember(stagedFile, initialReviewState) {
+        mutableStateOf(
+            initialReviewState.flags.associate { flag ->
+                flag.id to SilencePause(
+                    id = flag.id,
+                    startSeconds = flag.startSeconds,
+                    silenceDurationSeconds = null,
+                    isSelected = flag.status != FlagReviewStatus.REJECTED,
+                    presetOption = "[Custom Freetext]",
+                    customTitle = flag.title
+                )
+            }
+        )
+    }
     var showListView by remember(stagedFile) { mutableStateOf(false) }
 
     var showOptionsSheet by remember { mutableStateOf(false) }
@@ -360,9 +454,10 @@ fun ChapterInjectorScreen(
                 progressValue = 0.6f
                 val (pairs, log) = runSilenceDetection(input, noiseDb, silenceSec)
                 onFfmpegLog(log)
-                val manualOnes = pauses.filter { it.silenceDurationSeconds == null }
-                val mapped = pairs.mapIndexed { idx, (ts, dur) ->
+                val hasExistingOrManual = reviewState.flags.any { it.source != FlagSource.DETECTED }
+                val detectedPauses = pairs.mapIndexed { idx, (ts, dur) ->
                     val preset = when {
+                        hasExistingOrManual -> "[Sequential Chapter]"
                         idx == 0 -> "Intro"
                         idx == pairs.lastIndex && pairs.size > 1 -> "Credits"
                         else -> "[Sequential Chapter]"
@@ -375,11 +470,31 @@ fun ChapterInjectorScreen(
                         presetOption = preset
                     )
                 }
-                val combined = (mapped + manualOnes).sortedBy { it.startSeconds }
-                pauseMetaById = combined.associateBy { it.id }
-                reviewState = fromSilencePauses(combined)
+                val merged = mergeDetectedSilenceFlags(
+                    existingState = reviewState,
+                    detectedPauses = detectedPauses
+                )
+                val detectedById = detectedPauses.associateBy { it.id }
+                val keptMeta = pauseMetaById.filterKeys { id ->
+                    reviewState.flags.any { it.id == id && it.source != FlagSource.DETECTED }
+                }
+                val survivingDetectedMeta = merged.flags
+                    .filter { it.source == FlagSource.DETECTED }
+                    .mapNotNull { flag -> detectedById[flag.id]?.let { flag.id to it } }
+                    .toMap()
+                pauseMetaById = keptMeta + survivingDetectedMeta
+                reviewState = merged
                 reviewState.flags.getOrNull(reviewState.activeIndex)?.let { seekToFlagPreRoll(it) }
-                onShowMessage("Found ${mapped.size} pauses. Review flags below.")
+                val addedCount = survivingDetectedMeta.size
+                val message = when {
+                    hasExistingOrManual && addedCount > 0 ->
+                        "Added $addedCount silence suggestions beside existing chapters."
+                    hasExistingOrManual ->
+                        "No new silence pauses found outside existing chapters."
+                    else ->
+                        "Found $addedCount pauses. Review flags below."
+                }
+                onShowMessage(message)
             } catch (t: Throwable) {
                 val msg = t.message ?: "Detection failed"
                 onError(msg)
@@ -452,7 +567,7 @@ fun ChapterInjectorScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to Library"
+                            contentDescription = "Back"
                         )
                     }
                 }
@@ -650,6 +765,15 @@ fun ChapterInjectorScreen(
                 }
             }
 
+            if (stagedFile == null && isStagingFile) {
+                item(key = "staging_progress") {
+                    ExpressiveWaveProgress(
+                        progress = 0.4f,
+                        statusText = "Staging active audiobook..."
+                    )
+                }
+            }
+
             if (stagedFile != null) {
                 item(key = "detect_actions") {
                     SplitActionButton(
@@ -819,25 +943,71 @@ fun ChapterInjectorScreen(
                                     style = MaterialTheme.typography.titleMedium.tabular(),
                                     modifier = Modifier.semantics { heading() }
                                 )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = statusContainer,
-                                    contentColor = statusContent
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    val (sourceLabel, sourceIcon, sourceContainer, sourceContent) = when (activeFlag.source) {
+                                        FlagSource.EXISTING -> Quad(
+                                            "Existing",
+                                            Icons.Rounded.Bookmark,
+                                            MaterialTheme.colorScheme.tertiaryContainer,
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        FlagSource.DETECTED -> Quad(
+                                            "Suggested",
+                                            Icons.Rounded.GraphicEq,
+                                            MaterialTheme.colorScheme.secondaryContainer,
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        FlagSource.MANUAL -> Quad(
+                                            "Manual",
+                                            Icons.Rounded.BookmarkAdd,
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = sourceContainer,
+                                        contentColor = sourceContent
                                     ) {
-                                        Icon(
-                                            imageVector = statusIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = statusLabel,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = sourceIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = sourceLabel,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = statusContainer,
+                                        contentColor = statusContent
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = statusIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = statusLabel,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1006,9 +1176,13 @@ fun ChapterInjectorScreen(
                                 val flag = reviewState.flags.firstOrNull { it.id == pause.id }
                                 val shape = segmentedShape(index = index, count = pauses.size)
                                 val computedTitle = selectedPauseLabels[pause.id] ?: "Skipped"
-                                val durationTag = pause.silenceDurationSeconds?.let {
-                                    String.format(Locale.US, "%.1fs", it)
-                                } ?: "manual"
+                                val durationTag = when (flag?.source) {
+                                    FlagSource.EXISTING -> "Existing"
+                                    FlagSource.MANUAL -> "Manual"
+                                    FlagSource.DETECTED, null -> pause.silenceDurationSeconds?.let {
+                                        String.format(Locale.US, "Suggested (%.1fs)", it)
+                                    } ?: "Manual"
+                                }
                                 val statusTag = when (flag?.status) {
                                     FlagReviewStatus.APPROVED -> "Approved"
                                     FlagReviewStatus.REJECTED -> "Rejected"
@@ -1392,11 +1566,45 @@ private fun FlagProgressBar(
     val displayPos = if (isScrubbing) scrubMs else positionMs.coerceIn(0L, durationMs.coerceAtLeast(0L)).toFloat()
 
     val primaryColor = MaterialTheme.colorScheme.primary
-    val approvedColor = MaterialTheme.colorScheme.tertiary
-    val unreviewedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val rejectedColor = MaterialTheme.colorScheme.outlineVariant
+    val hasExisting = flags.any { it.source == FlagSource.EXISTING }
+    val hasDetected = flags.any { it.source == FlagSource.DETECTED }
+    val hasManual = flags.any { it.source == FlagSource.MANUAL }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (flags.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+            ) {
+                if (hasExisting) {
+                    FlagLegendItem(
+                        label = "Existing",
+                        source = FlagSource.EXISTING,
+                        color = tertiaryColor
+                    )
+                }
+                if (hasDetected) {
+                    FlagLegendItem(
+                        label = "Suggested",
+                        source = FlagSource.DETECTED,
+                        color = secondaryColor
+                    )
+                }
+                if (hasManual) {
+                    FlagLegendItem(
+                        label = "Manual",
+                        source = FlagSource.MANUAL,
+                        color = primaryColor
+                    )
+                }
+            }
+        }
         if (flags.isNotEmpty() && durationMs > 0L) {
             Box(
                 modifier = Modifier
@@ -1427,18 +1635,23 @@ private fun FlagProgressBar(
                         val fraction = (flag.startSeconds * 1_000.0 / durationMs).toFloat().coerceIn(0f, 1f)
                         val x = fraction * size.width
                         val isActive = idx == activeIndex
+                        val isRejected = flag.status == FlagReviewStatus.REJECTED
                         val markerColor = when {
-                            isActive -> primaryColor
-                            flag.status == FlagReviewStatus.APPROVED -> approvedColor
-                            flag.status == FlagReviewStatus.REJECTED -> rejectedColor
-                            else -> unreviewedColor
+                            isRejected -> rejectedColor
+                            flag.source == FlagSource.EXISTING -> tertiaryColor
+                            flag.source == FlagSource.MANUAL -> primaryColor
+                            flag.status == FlagReviewStatus.APPROVED -> primaryColor
+                            else -> secondaryColor
                         }
-                        val barWidth = if (isActive) 4.dp.toPx() else 2.5.dp.toPx()
+                        val barWidth = if (isActive) 3.dp.toPx() else 2.dp.toPx()
                         val barHeight = when {
                             isActive -> 22.dp.toPx()
-                            flag.status == FlagReviewStatus.REJECTED -> 10.dp.toPx()
-                            else -> 18.dp.toPx()
+                            isRejected -> 10.dp.toPx()
+                            else -> 16.dp.toPx()
                         }
+                        val headCenterY = baselineY - barHeight - if (isActive) 6.dp.toPx() else 4.dp.toPx()
+                        val headRadius = if (isActive) 5.dp.toPx() else 3.5.dp.toPx()
+
                         drawRoundRect(
                             color = markerColor,
                             topLeft = Offset(x - barWidth / 2f, baselineY - barHeight),
@@ -1447,10 +1660,56 @@ private fun FlagProgressBar(
                         )
                         if (isActive) {
                             drawCircle(
-                                color = primaryColor,
-                                radius = 4.dp.toPx(),
-                                center = Offset(x, baselineY - barHeight - 6.dp.toPx())
+                                color = primaryColor.copy(alpha = 0.28f),
+                                radius = headRadius + 4.dp.toPx(),
+                                center = Offset(x, headCenterY)
                             )
+                            drawCircle(
+                                color = primaryColor,
+                                radius = headRadius + 2.dp.toPx(),
+                                center = Offset(x, headCenterY),
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
+                        if (!isRejected || isActive) {
+                            when (flag.source) {
+                                FlagSource.EXISTING -> {
+                                    // a11y: diamond head distinguishes existing chapters from detected silences
+                                    val diamond = Path().apply {
+                                        moveTo(x, headCenterY - headRadius)
+                                        lineTo(x + headRadius, headCenterY)
+                                        lineTo(x, headCenterY + headRadius)
+                                        lineTo(x - headRadius, headCenterY)
+                                        close()
+                                    }
+                                    drawPath(path = diamond, color = markerColor)
+                                }
+                                FlagSource.MANUAL -> {
+                                    val side = headRadius * 1.7f
+                                    drawRoundRect(
+                                        color = markerColor,
+                                        topLeft = Offset(x - side / 2f, headCenterY - side / 2f),
+                                        size = Size(side, side),
+                                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                                    )
+                                }
+                                FlagSource.DETECTED -> {
+                                    if (flag.status == FlagReviewStatus.UNREVIEWED) {
+                                        drawCircle(
+                                            color = markerColor,
+                                            radius = headRadius,
+                                            center = Offset(x, headCenterY),
+                                            style = Stroke(width = 2.dp.toPx())
+                                        )
+                                    } else {
+                                        drawCircle(
+                                            color = markerColor,
+                                            radius = headRadius,
+                                            center = Offset(x, headCenterY)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1471,6 +1730,58 @@ private fun FlagProgressBar(
             valueRange = 0f..safeDuration,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun FlagLegendItem(
+    label: String,
+    source: FlagSource,
+    color: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Canvas(modifier = Modifier.size(10.dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension / 2f - 0.5.dp.toPx()
+            when (source) {
+                FlagSource.EXISTING -> {
+                    val diamond = Path().apply {
+                        moveTo(cx, cy - r)
+                        lineTo(cx + r, cy)
+                        lineTo(cx, cy + r)
+                        lineTo(cx - r, cy)
+                        close()
+                    }
+                    drawPath(path = diamond, color = color)
+                }
+                FlagSource.MANUAL -> {
+                    val side = r * 1.7f
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(cx - side / 2f, cy - side / 2f),
+                        size = Size(side, side),
+                        cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                    )
+                }
+                FlagSource.DETECTED -> {
+                    drawCircle(
+                        color = color,
+                        radius = r,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                }
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -1499,9 +1810,19 @@ private data class Quad<A, B, C, D>(
 @PreviewLightDark
 @Composable
 private fun ChapterInjectorPreview() {
+    val sampleReview = ChapterFlagReviewState(
+        flags = listOf(
+            ChapterFlagItem(1L, 0.0, "Opening Credits", FlagReviewStatus.APPROVED, FlagSource.EXISTING),
+            ChapterFlagItem(2L, 8_200.0, "Chapter 1", FlagReviewStatus.APPROVED, FlagSource.EXISTING),
+            ChapterFlagItem(3L, 19_400.0, "Chapter 2", FlagReviewStatus.UNREVIEWED, FlagSource.DETECTED),
+            ChapterFlagItem(4L, 33_800.0, "Chapter 3", FlagReviewStatus.APPROVED, FlagSource.EXISTING),
+            ChapterFlagItem(5L, 47_600.0, "Chapter 4", FlagReviewStatus.APPROVED, FlagSource.MANUAL)
+        ),
+        activeIndex = 2
+    )
     AbcdTheme {
         Surface {
-            ChapterInjectorScreen(
+            ChapterInjectorScreenContent(
                 defaultNoiseDb = -20,
                 defaultSilenceSec = 2,
                 stagedFile = File("/nonexistent/project_hail_mary.mp3"),
@@ -1510,6 +1831,8 @@ private fun ChapterInjectorPreview() {
                 bookTitle = "Project Hail Mary",
                 bookAuthor = "Andy Weir",
                 totalDurationSeconds = 58_200.0,
+                initialReviewState = sampleReview,
+                isStagingFile = false,
                 lastExportedChapters = emptyList(),
                 hasOpenRouterApiKey = true,
                 expectedChapterCount = ExpectedChapterCountResult(

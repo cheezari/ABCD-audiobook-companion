@@ -306,4 +306,34 @@ class AbcdAppViewModelTest {
         assertEquals("File missing", resolveLibraryAudioStatusLabel(missing))
         assertEquals("Summary only", resolveLibraryAudioStatusLabel(summaryOnly))
     }
+
+    @Test
+    fun resolveInjectorExitScreenReturnsPlayerForPlayableBookAndBookForSummaryOnly() {
+        val playable = SavedBookRecord(
+            id = "p1",
+            title = "Playable",
+            author = "Author",
+            audioState = AUDIO_STATE_PLAYABLE
+        )
+        val summaryOnly = SavedBookRecord(
+            id = "s1",
+            title = "Summary Only",
+            author = "Author",
+            audioState = AUDIO_STATE_SUMMARY_ONLY
+        )
+        val books = listOf(playable, summaryOnly)
+
+        assertEquals(AppScreen.Player("p1"), resolveInjectorExitScreen("p1", books))
+        assertEquals(AppScreen.Book("s1"), resolveInjectorExitScreen("s1", books))
+        assertEquals(AppScreen.Library, resolveInjectorExitScreen("missing", books))
+        assertEquals(AppScreen.Library, resolveInjectorExitScreen(null, books))
+    }
+
+    @Test
+    fun exitInjectorTransitionHonorsProvidedReturnScreen() {
+        val transition = exitInjectorTransition(AppScreen.Player("book-42"))
+        assertEquals(AppScreen.Player("book-42"), transition.screen)
+        assertNull(transition.injector.stagedInputPath)
+        assertTrue(transition.shouldDeleteStagedCache)
+    }
 }

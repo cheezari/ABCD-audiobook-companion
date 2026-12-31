@@ -310,15 +310,6 @@ fun LibraryScreen(
                 }
 
                 IconButton(
-                    onClick = { onOpenChapterInjector(null) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = "Open Chapter Injector"
-                    )
-                }
-                IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.size(48.dp)
                 ) {

@@ -465,6 +465,7 @@ fun PlayerScreen(
     onSpeedChanged: (Float) -> Unit,
     onToggleShowUnadjustedTime: () -> Unit,
     onOpenSummaries: () -> Unit,
+    onOpenChapterInjector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
@@ -483,6 +484,7 @@ fun PlayerScreen(
         onSpeedChanged = onSpeedChanged,
         onToggleShowUnadjustedTime = onToggleShowUnadjustedTime,
         onOpenSummaries = onOpenSummaries,
+        onOpenChapterInjector = onOpenChapterInjector,
         modifier = modifier
     )
 }
@@ -502,6 +504,7 @@ internal fun PlayerScreenContent(
     onSpeedChanged: (Float) -> Unit,
     onToggleShowUnadjustedTime: () -> Unit,
     onOpenSummaries: () -> Unit,
+    onOpenChapterInjector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -581,6 +584,20 @@ internal fun PlayerScreenContent(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = "Back to Library"
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                                    onOpenChapterInjector()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "Open Chapter Injector"
                                 )
                             }
                         },
@@ -1485,7 +1502,8 @@ fun UnifiedPlayerSummariesScreen(
                 onToggleShowUnadjustedTime = onToggleShowUnadjustedTime,
                 onOpenSummaries = {
                     scope.launch { pagerState.animateScrollToPage(1) }
-                }
+                },
+                onOpenChapterInjector = { onOpenChapterInjector(book.id) }
             )
         } else {
             BookScreen(
@@ -1572,7 +1590,8 @@ private fun PlayerScreenYellowCoverPreview() {
                 onSeekTo = { _, _ -> },
                 onSpeedChanged = {},
                 onToggleShowUnadjustedTime = {},
-                onOpenSummaries = {}
+                onOpenSummaries = {},
+                onOpenChapterInjector = {}
             )
         }
     }

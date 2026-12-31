@@ -387,6 +387,8 @@ fun ChapterDecoderApp(
                             bookTitle = injector.title,
                             bookAuthor = injector.author,
                             totalDurationSeconds = injector.totalDurationSeconds,
+                            initialChapters = injector.preloadedChapters,
+                            isStagingFile = injector.isStagingFile,
                             lastExportedChapters = injector.lastExportedChapters,
                             hasOpenRouterApiKey = uiState.appSettings.openRouterApiKey.isNotBlank(),
                             expectedChapterCount = injector.expectedChapterCount,

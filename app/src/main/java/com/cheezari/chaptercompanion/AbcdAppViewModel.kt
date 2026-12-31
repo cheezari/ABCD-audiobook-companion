@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +47,8 @@ data class InjectorStagingState(
     val totalDurationSeconds: Double? = null,
     val coverBytes: ByteArray? = null,
     val lastExportedChapters: List<FinalChapter> = emptyList(),
+    val preloadedChapters: List<FinalChapter> = emptyList(),
+    val isStagingFile: Boolean = false,
     val expectedChapterCount: ExpectedChapterCountResult? = null,
     val isLookingUpChapterCount: Boolean = false
 ) {
@@ -66,6 +70,8 @@ data class InjectorStagingState(
             totalDurationSeconds == other.totalDurationSeconds &&
             coverBytes.contentEquals(other.coverBytes) &&
             lastExportedChapters == other.lastExportedChapters &&
+            preloadedChapters == other.preloadedChapters &&
+            isStagingFile == other.isStagingFile &&
             expectedChapterCount == other.expectedChapterCount &&
             isLookingUpChapterCount == other.isLookingUpChapterCount
     }
@@ -80,6 +86,8 @@ data class InjectorStagingState(
         result = 31 * result + (totalDurationSeconds?.hashCode() ?: 0)
         result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
         result = 31 * result + lastExportedChapters.hashCode()
+        result = 31 * result + preloadedChapters.hashCode()
+        result = 31 * result + isStagingFile.hashCode()
         result = 31 * result + (expectedChapterCount?.hashCode() ?: 0)
         result = 31 * result + isLookingUpChapterCount.hashCode()
         return result
@@ -172,9 +180,21 @@ internal fun decodeAppScreen(screenType: String?, bookId: String?): AppScreen {
     }
 }
 
-internal fun exitInjectorTransition(): InjectorTransition {
+internal fun resolveInjectorExitScreen(
+    targetBookId: String?,
+    savedBooks: List<SavedBookRecord>
+): AppScreen {
+    val book = targetBookId?.let { id -> savedBooks.firstOrNull { it.id == id } }
+    return when {
+        book != null && book.audioState == AUDIO_STATE_PLAYABLE -> AppScreen.Player(book.id)
+        book != null -> AppScreen.Book(book.id)
+        else -> AppScreen.Library
+    }
+}
+
+internal fun exitInjectorTransition(returnScreen: AppScreen = AppScreen.Library): InjectorTransition {
     return InjectorTransition(
-        screen = AppScreen.Library,
+        screen = returnScreen,
         injector = InjectorStagingState(),
         shouldDeleteStagedCache = true
     )
@@ -337,6 +357,7 @@ class AbcdAppViewModel(
     private val playbackController = PlaybackController(application)
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     private val bookMutationMutex = Mutex()
+    private var injectorStageJob: Job? = null
     // order: wait for startup migration and initial load before mutations or picker callbacks read savedBooks
     private val initializationDone = CompletableDeferred<Unit>()
 
@@ -383,15 +404,33 @@ class AbcdAppViewModel(
                     if (nextScreen != state.currentScreen) {
                         screenToPersist = nextScreen
                     }
-                    val nextInjector = reconcileRestoredInjectorPaths(
+                    val reconciledInjector = reconcileRestoredInjectorPaths(
                         current = state.injector,
                         initialInputPath = initialInjector.stagedInputPath,
                         initialOutputPath = initialInjector.stagedOutputPath,
                         inputExists = inputExists,
                         outputExists = outputExists
                     )
-                    if (nextInjector != state.injector) {
-                        injectorToPersist = nextInjector
+                    val nextInjector = if (
+                        nextScreen is AppScreen.ChapterInjector &&
+                        nextScreen.targetBookId != null &&
+                        reconciledInjector.stagedInputPath != null &&
+                        reconciledInjector.preloadedChapters.isEmpty()
+                    ) {
+                        val targetChapters = books
+                            .firstOrNull { it.id == nextScreen.targetBookId }
+                            ?.chapters
+                            .orEmpty()
+                        if (targetChapters.isNotEmpty()) {
+                            reconciledInjector.copy(preloadedChapters = targetChapters)
+                        } else {
+                            reconciledInjector
+                        }
+                    } else {
+                        reconciledInjector
+                    }
+                    if (reconciledInjector != state.injector) {
+                        injectorToPersist = reconciledInjector
                     }
                     state.copy(
                         currentScreen = nextScreen,
@@ -547,15 +586,19 @@ class AbcdAppViewModel(
     }
 
     fun openChapterInjector(targetBookId: String?) {
+        injectorStageJob?.cancel()
         val targetBook = targetBookId?.let { id ->
             _uiState.value.savedBooks.firstOrNull { it.id == id }
         }
-        val nextInjector = _uiState.value.injector.copy(
+        val audioUriString = targetBook
+            ?.audioFileUri
+            ?.takeIf { it.isNotBlank() && targetBook.audioState == AUDIO_STATE_PLAYABLE }
+        val nextInjector = InjectorStagingState(
             title = targetBook?.title.orEmpty(),
             author = targetBook?.author.orEmpty(),
-            lastExportedChapters = emptyList(),
-            expectedChapterCount = null,
-            isLookingUpChapterCount = false
+            totalDurationSeconds = targetBook?.totalDurationSeconds,
+            preloadedChapters = targetBook?.chapters.orEmpty(),
+            isStagingFile = audioUriString != null
         )
         val nextScreen = AppScreen.ChapterInjector(targetBookId)
         persistScreen(nextScreen)
@@ -564,20 +607,101 @@ class AbcdAppViewModel(
             state.copy(
                 currentScreen = nextScreen,
                 injector = nextInjector,
-                pendingAttachExport = null
+                pendingAttachExport = null,
+                isBusy = audioUriString != null,
+                lastErrorMessage = ""
             )
+        }
+        if (targetBook != null && audioUriString != null) {
+            val appContext = getApplication<Application>()
+            injectorStageJob = viewModelScope.launch {
+                try {
+                    initializationDone.await()
+                    val uri = Uri.parse(audioUriString)
+                    val (probed, copied) = withContext(Dispatchers.IO) {
+                        clearEphemeralInjectorCache(appContext)
+                        val meta = probeAudioBookMetadata(appContext, uri)
+                        val staged = copyUriToCache(appContext, uri, meta.displayName)
+                        meta to staged
+                    }
+                    // guard: drop staged file if the listener left Chapter Injector while staging
+                    if (_uiState.value.currentScreen != nextScreen) {
+                        withContext(Dispatchers.IO) {
+                            clearEphemeralInjectorCache(appContext)
+                        }
+                        return@launch
+                    }
+                    val chapters = resolvePreloadedInjectorChapters(targetBook.chapters, probed.chapters)
+                    val resolvedTitle = targetBook.title.ifBlank {
+                        probed.title.ifBlank { probed.displayName.substringBeforeLast('.') }
+                    }
+                    val resolvedAuthor = targetBook.author.ifBlank { probed.author }
+                    val stagedInjector = InjectorStagingState(
+                        stagedInputPath = copied.absolutePath,
+                        stagedOutputPath = null,
+                        fileName = probed.displayName,
+                        sourceExtension = probed.extension,
+                        title = resolvedTitle,
+                        author = resolvedAuthor,
+                        totalDurationSeconds = probed.totalDurationSeconds ?: targetBook.totalDurationSeconds,
+                        coverBytes = probed.coverBytes,
+                        lastExportedChapters = emptyList(),
+                        preloadedChapters = chapters,
+                        isStagingFile = false,
+                        expectedChapterCount = null,
+                        isLookingUpChapterCount = false
+                    )
+                    persistInjectorStaging(stagedInjector)
+                    _uiState.update { it.copy(injector = stagedInjector) }
+                    refreshCacheLabelInternal()
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        clearEphemeralInjectorCache(appContext)
+                    }
+                    throw ce
+                } catch (t: Throwable) {
+                    // guard: omit exception text because ContentResolver errors can include SAF URIs
+                    val msg = "Could not preload active audio file (${t.javaClass.simpleName})."
+                    _uiState.update { state ->
+                        if (state.currentScreen == nextScreen) {
+                            state.copy(
+                                lastErrorMessage = msg,
+                                injector = state.injector.copy(isStagingFile = false)
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                    emitSnackbar("Could not preload active audio file. Select a file manually.", isError = true)
+                } finally {
+                    _uiState.update { state ->
+                        if (state.currentScreen == nextScreen) {
+                            state.copy(
+                                isBusy = false,
+                                injector = state.injector.copy(isStagingFile = false)
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
         }
     }
 
     fun exitChapterInjector() {
-        val transition = exitInjectorTransition()
+        injectorStageJob?.cancel()
+        val targetBookId = (_uiState.value.currentScreen as? AppScreen.ChapterInjector)?.targetBookId
+        val returnScreen = resolveInjectorExitScreen(targetBookId, _uiState.value.savedBooks)
+        val transition = exitInjectorTransition(returnScreen)
         persistScreen(transition.screen)
         persistInjectorStaging(transition.injector)
         _uiState.update { state ->
             state.copy(
                 currentScreen = transition.screen,
                 injector = transition.injector,
-                pendingAttachExport = null
+                pendingAttachExport = null,
+                isBusy = false
             )
         }
         if (transition.shouldDeleteStagedCache) {
@@ -1158,7 +1282,15 @@ class AbcdAppViewModel(
     }
 
     fun handleInjectorFilePicked(uri: Uri) {
-        val clearedChaptersState = _uiState.value.injector.copy(lastExportedChapters = emptyList())
+        injectorStageJob?.cancel()
+        val targetBookId = (_uiState.value.currentScreen as? AppScreen.ChapterInjector)?.targetBookId
+        val targetBookChapters = targetBookId?.let { id ->
+            _uiState.value.savedBooks.firstOrNull { it.id == id }?.chapters.orEmpty()
+        }.orEmpty()
+        val clearedChaptersState = _uiState.value.injector.copy(
+            lastExportedChapters = emptyList(),
+            isStagingFile = false
+        )
         _uiState.update {
             it.copy(
                 isBusy = true,
@@ -1177,6 +1309,7 @@ class AbcdAppViewModel(
                     val staged = copyUriToCache(appContext, uri, probed.displayName)
                     probed to staged
                 }
+                val preloaded = meta.chapters.ifEmpty { targetBookChapters }
                 val nextInjector = InjectorStagingState(
                     stagedInputPath = copied.absolutePath,
                     stagedOutputPath = null,
@@ -1187,6 +1320,8 @@ class AbcdAppViewModel(
                     totalDurationSeconds = meta.totalDurationSeconds,
                     coverBytes = meta.coverBytes,
                     lastExportedChapters = emptyList(),
+                    preloadedChapters = preloaded,
+                    isStagingFile = false,
                     expectedChapterCount = null,
                     isLookingUpChapterCount = false
                 )
@@ -1382,7 +1517,7 @@ class AbcdAppViewModel(
                         playbackController.stopAndClearIfActive(request.bookId)
                     }
                     emitSnackbar("Attached exported file and updated chapters.")
-                    clearInjectorAndNavigate(AppScreen.Book(request.bookId))
+                    clearInjectorAndNavigate(AppScreen.Player(request.bookId))
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1420,7 +1555,7 @@ class AbcdAppViewModel(
                     )
                 }
                 emitSnackbar("Saved ${chapters.size} chapters to Library.")
-                clearInjectorAndNavigate(AppScreen.Book(targetBookId))
+                clearInjectorAndNavigate(resolveInjectorExitScreen(targetBookId, _uiState.value.savedBooks))
             } else {
                 val newId = UUID.randomUUID().toString()
                 val cleanTitle = snapshot.title.trim().ifBlank { "Untitled Book" }

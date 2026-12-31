@@ -27,17 +27,80 @@ enum class FlagReviewStatus {
     REJECTED
 }
 
+enum class FlagSource {
+    EXISTING,
+    DETECTED,
+    MANUAL
+}
+
 data class ChapterFlagItem(
     val id: Long,
     val startSeconds: Double,
     val title: String,
-    val status: FlagReviewStatus = FlagReviewStatus.UNREVIEWED
+    val status: FlagReviewStatus = FlagReviewStatus.UNREVIEWED,
+    val source: FlagSource = FlagSource.DETECTED
 )
 
 data class ChapterFlagReviewState(
     val flags: List<ChapterFlagItem>,
     val activeIndex: Int = 0
 )
+
+fun resolvePreloadedInjectorChapters(
+    bookChapters: List<FinalChapter>,
+    probedChapters: List<FinalChapter>
+): List<FinalChapter> {
+    return bookChapters.ifEmpty { probedChapters }
+}
+
+fun fromExistingChapters(
+    chapters: List<FinalChapter>,
+    startId: Long = 10_000L
+): ChapterFlagReviewState {
+    val valid = chapters
+        .filter { it.startSeconds.isFinite() && it.startSeconds >= 0.0 }
+        .sortedBy { it.startSeconds }
+    if (valid.isEmpty()) return ChapterFlagReviewState(emptyList(), 0)
+    val items = valid.mapIndexed { index, chapter ->
+        ChapterFlagItem(
+            id = startId + index,
+            startSeconds = chapter.startSeconds,
+            title = chapter.title.trim().ifBlank { "Chapter ${index + 1}" },
+            status = FlagReviewStatus.APPROVED,
+            source = FlagSource.EXISTING
+        )
+    }
+    return ChapterFlagReviewState(flags = items, activeIndex = 0)
+}
+
+fun mergeDetectedSilenceFlags(
+    existingState: ChapterFlagReviewState,
+    detectedPauses: List<SilencePause>,
+    duplicateToleranceSeconds: Double = 2.0
+): ChapterFlagReviewState {
+    val keptFlags = existingState.flags.filter { it.source != FlagSource.DETECTED }
+    val activeKeptTimes = keptFlags
+        .filter { it.status != FlagReviewStatus.REJECTED }
+        .map { it.startSeconds }
+    val tolerance = if (duplicateToleranceSeconds.isFinite() && duplicateToleranceSeconds > 0.0) {
+        duplicateToleranceSeconds
+    } else {
+        0.0
+    }
+    val detectedFlags = fromSilencePauses(detectedPauses).flags
+        .map { it.copy(source = FlagSource.DETECTED) }
+        .filter { flag ->
+            tolerance <= 0.0 || activeKeptTimes.none { keptTime ->
+                abs(flag.startSeconds - keptTime) <= tolerance
+            }
+        }
+    val combined = (keptFlags + detectedFlags).sortedBy { it.startSeconds }
+    val firstUnreviewed = combined.indexOfFirst { it.status == FlagReviewStatus.UNREVIEWED }
+    return ChapterFlagReviewState(
+        flags = combined,
+        activeIndex = if (firstUnreviewed >= 0) firstUnreviewed else 0
+    )
+}
 
 fun fromSilencePauses(pauses: List<SilencePause>): ChapterFlagReviewState {
     if (pauses.isEmpty()) return ChapterFlagReviewState(emptyList(), 0)
@@ -50,11 +113,13 @@ fun fromSilencePauses(pauses: List<SilencePause>): ChapterFlagReviewState {
     val items = sorted.mapIndexed { index, pause ->
         val title = selectedTitles[pause.id] ?: fallbackFlagTitle(pause, index + 1)
         val status = if (pause.isSelected) FlagReviewStatus.UNREVIEWED else FlagReviewStatus.REJECTED
+        val source = if (pause.silenceDurationSeconds == null) FlagSource.MANUAL else FlagSource.DETECTED
         ChapterFlagItem(
             id = pause.id,
             startSeconds = pause.startSeconds,
             title = title,
-            status = status
+            status = status,
+            source = source
         )
     }
     val firstUnreviewed = items.indexOfFirst { it.status == FlagReviewStatus.UNREVIEWED }
@@ -101,7 +166,8 @@ fun addFlagAt(
         id = id,
         startSeconds = safeSeconds,
         title = cleanTitle,
-        status = FlagReviewStatus.APPROVED
+        status = FlagReviewStatus.APPROVED,
+        source = FlagSource.MANUAL
     )
     val updated = (state.flags + item).sortedBy { it.startSeconds }
     val nextActive = updated.indexOfLast { it.id == id }.coerceAtLeast(0)

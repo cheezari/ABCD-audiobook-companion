@@ -259,4 +259,133 @@ class ChapterInjectorReviewTest {
             formatChapterCountComparison(selectedCount = 18, expectedCount = 30)
         )
     }
+
+    @Test
+    fun fromExistingChaptersSortsMarksExistingApprovedAndSanitizes() {
+        val chapters = listOf(
+            FinalChapter(startSeconds = 120.0, title = "  Second  "),
+            FinalChapter(startSeconds = -5.0, title = "Invalid"),
+            FinalChapter(startSeconds = Double.NaN, title = "NaN"),
+            FinalChapter(startSeconds = 0.0, title = "   ")
+        )
+
+        val state = fromExistingChapters(chapters, startId = 500L)
+        assertEquals(2, state.flags.size)
+        assertEquals(0, state.activeIndex)
+        assertEquals(500L, state.flags[0].id)
+        assertEquals(0.0, state.flags[0].startSeconds, 0.001)
+        assertEquals("Chapter 1", state.flags[0].title)
+        assertEquals(FlagReviewStatus.APPROVED, state.flags[0].status)
+        assertEquals(FlagSource.EXISTING, state.flags[0].source)
+
+        assertEquals(501L, state.flags[1].id)
+        assertEquals(120.0, state.flags[1].startSeconds, 0.001)
+        assertEquals("Second", state.flags[1].title)
+        assertEquals(FlagReviewStatus.APPROVED, state.flags[1].status)
+        assertEquals(FlagSource.EXISTING, state.flags[1].source)
+    }
+
+    @Test
+    fun mergeDetectedSilenceFlagsKeepsExistingAndDeduplicatesNearbySuggestions() {
+        val existing = ChapterFlagReviewState(
+            flags = listOf(
+                ChapterFlagItem(10L, 0.0, "Intro", FlagReviewStatus.APPROVED, FlagSource.EXISTING),
+                ChapterFlagItem(11L, 60.0, "Chapter 1", FlagReviewStatus.APPROVED, FlagSource.EXISTING)
+            ),
+            activeIndex = 0
+        )
+        val detected = listOf(
+            SilencePause(id = 100L, startSeconds = 1.5, silenceDurationSeconds = 2.0, isSelected = true),
+            SilencePause(id = 101L, startSeconds = 58.2, silenceDurationSeconds = 2.5, isSelected = true),
+            SilencePause(id = 102L, startSeconds = 120.0, silenceDurationSeconds = 3.0, isSelected = true)
+        )
+
+        val merged = mergeDetectedSilenceFlags(existing, detected, duplicateToleranceSeconds = 2.0)
+        assertEquals(listOf(10L, 11L, 102L), merged.flags.map { it.id })
+        assertEquals(
+            listOf(FlagSource.EXISTING, FlagSource.EXISTING, FlagSource.DETECTED),
+            merged.flags.map { it.source }
+        )
+        assertEquals(FlagReviewStatus.UNREVIEWED, merged.flags[2].status)
+        assertEquals(2, merged.activeIndex)
+    }
+
+    @Test
+    fun mergeDetectedSilenceFlagsAllowsSuggestionsNearRejectedExistingFlag() {
+        val existing = ChapterFlagReviewState(
+            flags = listOf(
+                ChapterFlagItem(10L, 60.0, "Wrong marker", FlagReviewStatus.REJECTED, FlagSource.EXISTING)
+            ),
+            activeIndex = 0
+        )
+        val detected = listOf(
+            SilencePause(id = 100L, startSeconds = 60.5, silenceDurationSeconds = 2.2, isSelected = true)
+        )
+
+        val merged = mergeDetectedSilenceFlags(existing, detected, duplicateToleranceSeconds = 2.0)
+        assertEquals(listOf(10L, 100L), merged.flags.map { it.id })
+        assertEquals(1, merged.activeIndex)
+    }
+
+    @Test
+    fun mergeDetectedSilenceFlagsReplacesOldDetectedWithoutLosingExistingOrManual() {
+        val prior = ChapterFlagReviewState(
+            flags = listOf(
+                ChapterFlagItem(10L, 0.0, "Existing Ch 1", FlagReviewStatus.APPROVED, FlagSource.EXISTING),
+                ChapterFlagItem(11L, 30.0, "Old Detected", FlagReviewStatus.APPROVED, FlagSource.DETECTED),
+                ChapterFlagItem(12L, 90.0, "Manual Break", FlagReviewStatus.APPROVED, FlagSource.MANUAL)
+            ),
+            activeIndex = 0
+        )
+        val freshDetected = listOf(
+            SilencePause(id = 200L, startSeconds = 45.0, silenceDurationSeconds = 2.0, isSelected = true),
+            SilencePause(id = 201L, startSeconds = 91.0, silenceDurationSeconds = 2.0, isSelected = true)
+        )
+
+        val merged = mergeDetectedSilenceFlags(prior, freshDetected, duplicateToleranceSeconds = 2.0)
+        assertEquals(listOf(10L, 200L, 12L), merged.flags.map { it.id })
+        assertEquals(
+            listOf(FlagSource.EXISTING, FlagSource.DETECTED, FlagSource.MANUAL),
+            merged.flags.map { it.source }
+        )
+        assertEquals(1, merged.activeIndex)
+    }
+
+    @Test
+    fun mergeDetectedSilenceFlagsPreservesFreshDetectionWhenNoExistingFlags() {
+        val detected = listOf(
+            SilencePause(id = 1L, startSeconds = 0.0, silenceDurationSeconds = 2.0, isSelected = true, presetOption = "Intro"),
+            SilencePause(id = 2L, startSeconds = 60.0, silenceDurationSeconds = 2.5, isSelected = true, presetOption = "[Sequential Chapter]")
+        )
+
+        val merged = mergeDetectedSilenceFlags(ChapterFlagReviewState(emptyList(), 0), detected)
+        assertEquals(listOf(1L, 2L), merged.flags.map { it.id })
+        assertEquals(listOf("Intro", "Chapter 1"), merged.flags.map { it.title })
+        assertTrue(merged.flags.all { it.source == FlagSource.DETECTED })
+        assertEquals(0, merged.activeIndex)
+    }
+
+    @Test
+    fun addFlagAtMarksManualSourceAndEditsPreserveSource() {
+        val initial = fromExistingChapters(listOf(FinalChapter(startSeconds = 10.0, title = "Ch 1")), startId = 1L)
+        val withManual = addFlagAt(initial, id = 2L, seconds = 20.0, title = "Manual")
+        assertEquals(FlagSource.MANUAL, withManual.flags[1].source)
+
+        val renamed = renameActiveFlag(withManual, "Renamed Manual")
+        assertEquals(FlagSource.MANUAL, renamed.flags[1].source)
+
+        val nudged = nudgeActiveFlag(renamed, deltaSeconds = -15.0, maxSeconds = 100.0)
+        assertEquals(FlagSource.MANUAL, nudged.flags[0].source)
+        assertEquals(FlagSource.EXISTING, nudged.flags[1].source)
+    }
+
+    @Test
+    fun resolvePreloadedInjectorChaptersPrefersBookChaptersAndFallsBackToProbed() {
+        val bookChapters = listOf(FinalChapter(startSeconds = 0.0, title = "Saved Ch 1"))
+        val probedChapters = listOf(FinalChapter(startSeconds = 0.0, title = "Embedded Ch 1"))
+
+        assertEquals(bookChapters, resolvePreloadedInjectorChapters(bookChapters, probedChapters))
+        assertEquals(probedChapters, resolvePreloadedInjectorChapters(emptyList(), probedChapters))
+        assertTrue(resolvePreloadedInjectorChapters(emptyList(), emptyList()).isEmpty())
+    }
 }
