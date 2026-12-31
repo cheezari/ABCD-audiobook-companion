@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,10 +22,15 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,7 +57,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -60,6 +65,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -76,8 +82,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,13 +89,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,24 +106,42 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal fun resolvePlayerChapterLabel(
@@ -252,6 +276,7 @@ private fun performPlayerHaptic(view: View, kind: PlayerHapticKind) {
 internal fun PlayerBackdrop(
     coverSeed: Color?,
     matchCoverAccent: Boolean,
+    verticalFocusFraction: Float,
     modifier: Modifier = Modifier
 ) {
     if (!matchCoverAccent || coverSeed == null) {
@@ -265,8 +290,10 @@ internal fun PlayerBackdrop(
         animationSpec = tween(durationMillis = 350),
         label = "player_backdrop_color"
     )
-    val topAlpha = if (isDark) 0.24f else 0.22f
-    val midAlpha = if (isDark) 0.12f else 0.10f
+    val clampedFocus = verticalFocusFraction.coerceIn(0.08f, 0.36f)
+    val intensityFactor = 0.75f + 0.25f * (clampedFocus / 0.24f).coerceIn(0f, 1f)
+    val topAlpha = (if (isDark) 0.24f else 0.22f) * intensityFactor
+    val midAlpha = (if (isDark) 0.12f else 0.10f) * intensityFactor
 
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(color = colors.background)
@@ -277,9 +304,307 @@ internal fun PlayerBackdrop(
                     ambientColor.copy(alpha = midAlpha),
                     Color.Transparent
                 ),
-                center = Offset(size.width * 0.5f, size.height * 0.24f),
+                center = Offset(size.width * 0.5f, size.height * clampedFocus),
                 radius = size.maxDimension * 0.78f
             )
+        )
+    }
+}
+
+@Composable
+private fun SegmentedChapterProgressBar(
+    chapters: List<FinalChapter>,
+    positionMs: Long,
+    totalDurationMs: Long,
+    activeChapterIndex: Int,
+    isDragging: Boolean,
+    enabled: Boolean,
+    stateDescriptionText: String,
+    onDragStart: (Long) -> Unit,
+    onDragUpdate: (Long) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    onTapSeek: (Long) -> Unit,
+    onAccessibilitySeek: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val segments = remember(chapters, totalDurationMs) {
+        computeChapterBarSegments(chapters, totalDurationMs)
+    }
+    val activeSegmentIndex = activeChapterIndex.coerceIn(0, (segments.size - 1).coerceAtLeast(0))
+    val prominenceMap = remember(segments.size) {
+        mutableStateMapOf<Int, Animatable<Float, AnimationVector1D>>().apply {
+            if (segments.isNotEmpty()) {
+                put(activeSegmentIndex, Animatable(1f))
+            }
+        }
+    }
+
+    LaunchedEffect(activeSegmentIndex, segments.size) {
+        if (segments.isEmpty()) return@LaunchedEffect
+        val activeAnim = prominenceMap.getOrPut(activeSegmentIndex) { Animatable(0f) }
+        launch {
+            activeAnim.animateTo(1f, animationSpec = ExpressiveMotion.SmoothSettleSpec)
+        }
+        val inactiveKeys = prominenceMap.keys.filter { it != activeSegmentIndex }
+        inactiveKeys.forEach { key ->
+            val anim = prominenceMap[key] ?: return@forEach
+            launch {
+                anim.animateTo(0f, animationSpec = ExpressiveMotion.SmoothSettleSpec)
+                if (activeSegmentIndex != key && anim.value <= 0.001f) {
+                    prominenceMap.remove(key)
+                }
+            }
+        }
+    }
+
+    val activeBarHeight by animateDpAsState(
+        targetValue = if (isDragging) 13.dp else 11.dp,
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+        },
+        label = "active_chapter_bar_height"
+    )
+    val handleHeight by animateDpAsState(
+        targetValue = if (isDragging) 24.dp else 18.dp,
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+        },
+        label = "chapter_bar_handle_height"
+    )
+    val handleWidth by animateDpAsState(
+        targetValue = if (isDragging) 4.5.dp else 4.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        label = "chapter_bar_handle_width"
+    )
+
+    val preferredGapDp = when {
+        segments.size <= 12 -> 4.dp
+        segments.size <= 25 -> 3.dp
+        segments.size <= 45 -> 2.dp
+        else -> 1.5.dp
+    }
+    val inactiveBarHeight = 6.dp
+    val minSegmentWidth = 4.dp
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val sliderFraction = if (totalDurationMs > 0L) {
+        (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val colors = MaterialTheme.colorScheme
+    val inactiveTrackColor = colors.onSurface.copy(alpha = 0.16f)
+    val activeTrackColor = colors.primary.copy(alpha = 0.28f)
+    val inactiveFillColor = colors.primary.copy(alpha = 0.52f)
+    val activeFillColor = colors.primary
+    val handleOutlineColor = colors.background.copy(alpha = 0.85f)
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .semantics {
+                stateDescription = stateDescriptionText
+                progressBarRangeInfo = ProgressBarRangeInfo(sliderFraction, 0f..1f)
+                setProgress { target ->
+                    if (!enabled || totalDurationMs <= 0L) {
+                        false
+                    } else {
+                        onAccessibilitySeek(target.coerceIn(0f, 1f))
+                        true
+                    }
+                }
+            }
+    ) {
+        val totalWidthPx = with(density) { maxWidth.toPx() }
+        val preferredGapPx = with(density) { preferredGapDp.toPx() }
+        val minSegmentWidthPx = with(density) { minSegmentWidth.toPx() }
+        val rects = remember(segments, totalWidthPx, preferredGapPx, minSegmentWidthPx) {
+            layoutChapterBarRects(
+                segments = segments,
+                totalWidthPx = totalWidthPx,
+                preferredGapPx = preferredGapPx,
+                minSegmentWidthPx = minSegmentWidthPx
+            )
+        }
+
+        val gestureModifier = if (enabled && totalDurationMs > 0L && rects.isNotEmpty()) {
+            Modifier
+                .pointerInput(rects, totalWidthPx, totalDurationMs, isRtl) {
+                    detectTapGestures { offset ->
+                        val targetMs = mapChapterBarXToPositionMs(
+                            xPx = offset.x,
+                            rects = rects,
+                            totalWidthPx = totalWidthPx,
+                            totalDurationMs = totalDurationMs,
+                            isRtl = isRtl
+                        )
+                        onTapSeek(targetMs)
+                    }
+                }
+                .pointerInput(rects, totalWidthPx, totalDurationMs, isRtl) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            val targetMs = mapChapterBarXToPositionMs(
+                                xPx = startOffset.x,
+                                rects = rects,
+                                totalWidthPx = totalWidthPx,
+                                totalDurationMs = totalDurationMs,
+                                isRtl = isRtl
+                            )
+                            onDragStart(targetMs)
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragCancel() },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val targetMs = mapChapterBarXToPositionMs(
+                                xPx = change.position.x,
+                                rects = rects,
+                                totalWidthPx = totalWidthPx,
+                                totalDurationMs = totalDurationMs,
+                                isRtl = isRtl
+                            )
+                            onDragUpdate(targetMs)
+                        }
+                    )
+                }
+        } else {
+            Modifier
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(gestureModifier)
+        ) {
+            val centerY = size.height / 2f
+            val baseHeightPx = inactiveBarHeight.toPx()
+            val activeHeightPx = activeBarHeight.toPx()
+
+            if (rects.isEmpty()) {
+                val radius = CornerRadius(baseHeightPx / 2f, baseHeightPx / 2f)
+                drawRoundRect(
+                    color = inactiveTrackColor,
+                    topLeft = Offset(0f, centerY - baseHeightPx / 2f),
+                    size = Size(size.width, baseHeightPx),
+                    cornerRadius = radius
+                )
+                return@Canvas
+            }
+
+            rects.forEachIndexed { index, rect ->
+                val rawProminence = prominenceMap[index]?.value ?: if (index == activeSegmentIndex) 1f else 0f
+                val prominence = rawProminence.coerceIn(0f, 1f)
+                val barHeight = baseHeightPx + (activeHeightPx - baseHeightPx) * prominence
+                val barWidth = (rect.rightPx - rect.leftPx).coerceAtLeast(0f)
+                if (barWidth <= 0f) return@forEachIndexed
+
+                val drawLeft = if (isRtl) size.width - rect.rightPx else rect.leftPx
+                val drawTop = centerY - barHeight / 2f
+                val cornerPx = minOf(barHeight / 2f, barWidth / 2f)
+                val trackColor = lerp(inactiveTrackColor, activeTrackColor, prominence)
+                val fillColor = lerp(inactiveFillColor, activeFillColor, prominence)
+                val fillFraction = when {
+                    positionMs >= rect.endMs -> 1f
+                    positionMs <= rect.startMs -> 0f
+                    rect.endMs > rect.startMs -> {
+                        ((positionMs - rect.startMs).toDouble() / (rect.endMs - rect.startMs).toDouble())
+                            .toFloat()
+                            .coerceIn(0f, 1f)
+                    }
+                    else -> 0f
+                }
+
+                val segmentPath = Path().apply {
+                    addRoundRect(
+                        RoundRect(
+                            left = drawLeft,
+                            top = drawTop,
+                            right = drawLeft + barWidth,
+                            bottom = drawTop + barHeight,
+                            cornerRadius = CornerRadius(cornerPx, cornerPx)
+                        )
+                    )
+                }
+
+                clipPath(segmentPath) {
+                    drawRect(
+                        color = trackColor,
+                        topLeft = Offset(drawLeft, drawTop),
+                        size = Size(barWidth, barHeight)
+                    )
+                    if (fillFraction > 0f) {
+                        val fillWidth = barWidth * fillFraction
+                        val fillLeft = if (isRtl) drawLeft + (barWidth - fillWidth) else drawLeft
+                        drawRect(
+                            color = fillColor,
+                            topLeft = Offset(fillLeft, drawTop),
+                            size = Size(fillWidth, barHeight)
+                        )
+                    }
+                }
+            }
+
+            if (enabled && totalDurationMs > 0L) {
+                val playheadX = computeChapterBarPlayheadX(
+                    positionMs = positionMs,
+                    rects = rects,
+                    totalWidthPx = size.width,
+                    isRtl = isRtl
+                )
+                val handleWPx = handleWidth.toPx()
+                val handleHPx = handleHeight.toPx()
+                val outlinePad = 1.5.dp.toPx()
+                val outerW = handleWPx + outlinePad * 2f
+                val outerH = handleHPx + outlinePad * 2f
+
+                drawRoundRect(
+                    color = handleOutlineColor,
+                    topLeft = Offset(playheadX - outerW / 2f, centerY - outerH / 2f),
+                    size = Size(outerW, outerH),
+                    cornerRadius = CornerRadius(outerW / 2f, outerW / 2f)
+                )
+                drawRoundRect(
+                    color = activeFillColor,
+                    topLeft = Offset(playheadX - handleWPx / 2f, centerY - handleHPx / 2f),
+                    size = Size(handleWPx, handleHPx),
+                    cornerRadius = CornerRadius(handleWPx / 2f, handleWPx / 2f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDragHandlePill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 72.dp, height = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = "Swipe down to return to Library"
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 4.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                    shape = CircleShape
+                )
         )
     }
 }
@@ -461,6 +786,8 @@ fun PlayerScreen(
     settings: AppPreferencesState,
     listeningHistory: List<ListeningEventEntity>,
     matchCoverAccent: Boolean,
+    showChrome: Boolean,
+    bottomContentPadding: Dp,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long, ListeningTriggerSource) -> Unit,
@@ -480,6 +807,8 @@ fun PlayerScreen(
         listeningHistory = listeningHistory,
         coverSeed = coverSeed,
         matchCoverAccent = matchCoverAccent,
+        showChrome = showChrome,
+        bottomContentPadding = bottomContentPadding,
         onBack = onBack,
         onTogglePlayPause = onTogglePlayPause,
         onSeekTo = onSeekTo,
@@ -500,6 +829,8 @@ internal fun PlayerScreenContent(
     listeningHistory: List<ListeningEventEntity>,
     coverSeed: Color?,
     matchCoverAccent: Boolean,
+    showChrome: Boolean,
+    bottomContentPadding: Dp,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long, ListeningTriggerSource) -> Unit,
@@ -534,7 +865,6 @@ internal fun PlayerScreenContent(
     var showSpeedSheet by remember(book.id) { mutableStateOf(false) }
     var showChaptersSheet by remember(book.id) { mutableStateOf(false) }
     var showHistorySheet by remember(book.id) { mutableStateOf(false) }
-    var showChapterTime by rememberSaveable(book.id) { mutableStateOf(false) }
 
     val prevChapterNudge = remember { Animatable(0f) }
     val nextChapterNudge = remember { Animatable(0f) }
@@ -555,70 +885,16 @@ internal fun PlayerScreenContent(
         totalChapters = book.chapters.size
     )
     val isCurrentChapterLocked = currentChapter > book.highestUnlockedChapter.coerceAtLeast(1)
-    val notchFractions = remember(book.chapters, totalDurationMs) {
-        computeChapterNotchFractions(book.chapters, totalDurationMs)
-    }
     val bookHistory = remember(listeningHistory, book.id) {
         listeningHistory.filter { it.bookId == book.id }
     }
 
-    CoverTheme(
-        coverAccentColor = coverSeed,
-        enabled = matchCoverAccent
-    ) {
-        Box(modifier = modifier.fillMaxSize()) {
-            PlayerBackdrop(
-                coverSeed = coverSeed,
-                matchCoverAccent = matchCoverAccent
-            )
-
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                topBar = {
-                    TopAppBar(
-                        title = {},
-                        navigationIcon = {
-                            BouncyIconButton(
-                                onClick = onBack,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back to Library"
-                                )
-                            }
-                        },
-                        actions = {
-                            BouncyIconButton(
-                                onClick = {
-                                    performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
-                                    onOpenChapterInjector()
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = "Open Chapter Injector"
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent
-                        )
-                    )
-                }
-            ) { innerPadding ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(innerPadding)
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 28.dp)
-                ) {
+    val playerBody: @Composable (Modifier) -> Unit = { contentModifier ->
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = contentModifier
+        ) {
                     Spacer(modifier = Modifier.height(4.dp))
 
                     CoverArtWithGlow(
@@ -788,163 +1064,166 @@ internal fun PlayerScreenContent(
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        val sliderFraction = if (totalDurationMs > 0L) {
-                            (displayPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
                         val chapterTime = remember(book.chapters, displayPositionMs, totalDurationMs) {
                             computeChapterTimeProgress(book.chapters, displayPositionMs, totalDurationMs)
                         }
-                        val showingChapterTime = showChapterTime && chapterTime != null
-                        val shownElapsedMs = if (showingChapterTime) chapterTime!!.elapsedMs else displayPositionMs
-                        val shownRemainingMs = if (showingChapterTime) chapterTime!!.remainingMs else remainingMs
-                        val elapsedLabel = formatSpeedAdjustedMs(shownElapsedMs, effectiveSpeed)
-                        val remainingLabel = "-${formatSpeedAdjustedMs(shownRemainingMs, effectiveSpeed)}"
+                        val bookElapsedLabel = formatSpeedAdjustedMs(displayPositionMs, effectiveSpeed)
+                        val bookRemainingLabel = "-${formatSpeedAdjustedMs(remainingMs, effectiveSpeed)}"
+                        val chapterElapsedLabel = chapterTime?.let { formatSpeedAdjustedMs(it.elapsedMs, effectiveSpeed) }
+                        val chapterRemainingLabel = chapterTime?.let { "-${formatSpeedAdjustedMs(it.remainingMs, effectiveSpeed)}" }
                         val listenedPercent = computeListenedPercent(displayPositionMs, totalDurationMs)
-                        val timeScopeLabel = if (showingChapterTime) "chapter" else "book"
-                        val unadjustedSummary = remember(displayPositionMs, totalDurationMs, settings.showUnadjustedPlayerTime) {
-                            if (settings.showUnadjustedPlayerTime && totalDurationMs > 0L) {
-                                formatUnadjustedProgressSummary(displayPositionMs, totalDurationMs)
+                        val unadjustedLines = remember(displayPositionMs, totalDurationMs, chapterTime, settings.showUnadjustedPlayerTime) {
+                            if (settings.showUnadjustedPlayerTime) {
+                                formatUnadjustedPlayerTimeLines(displayPositionMs, totalDurationMs, chapterTime)
                             } else {
-                                ""
+                                null
                             }
                         }
-                        val sliderStateDesc = buildString {
-                            append("$elapsedLabel $timeScopeLabel elapsed, $remainingLabel remaining")
+                        val barStateDesc = buildString {
+                            if (chapterElapsedLabel != null && chapterRemainingLabel != null) {
+                                append("Chapter $chapterElapsedLabel elapsed, $chapterRemainingLabel remaining. ")
+                            }
+                            append("Book $bookElapsedLabel elapsed, $bookRemainingLabel remaining")
                             if (totalDurationMs > 0L) {
                                 append(", $listenedPercent%")
                             }
-                            if (unadjustedSummary.isNotEmpty()) {
-                                append(", $unadjustedSummary")
+                            if (unadjustedLines != null) {
+                                if (unadjustedLines.chapterLine != null) {
+                                    append(", ${unadjustedLines.chapterLine}")
+                                }
+                                append(", ${unadjustedLines.bookLine}")
                             }
                         }
-                        val activeNotchColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
-                        val inactiveNotchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
 
-                        Slider(
-                            value = sliderFraction,
+                        if (chapterElapsedLabel != null && chapterRemainingLabel != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp)
+                            ) {
+                                Text(
+                                    text = chapterElapsedLabel,
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Chapter elapsed $chapterElapsedLabel"
+                                    }
+                                )
+                                Text(
+                                    text = chapterRemainingLabel,
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Chapter remaining $chapterRemainingLabel"
+                                    }
+                                )
+                            }
+                        }
+
+                        SegmentedChapterProgressBar(
+                            chapters = book.chapters,
+                            positionMs = displayPositionMs,
+                            totalDurationMs = totalDurationMs,
+                            activeChapterIndex = (currentChapter - 1).coerceAtLeast(0),
+                            isDragging = isDragging,
                             enabled = totalDurationMs > 0L,
-                            onValueChange = { fraction ->
-                                val targetMs = (fraction * totalDurationMs.toFloat())
-                                    .roundToLong()
-                                    .coerceIn(0L, totalDurationMs)
+                            stateDescriptionText = barStateDesc,
+                            onDragStart = { targetMs ->
                                 val chapterAtTarget = resolveChapterIndexForPosition(book.chapters, targetMs)
-                                if (!isDragging) {
-                                    isDragging = true
-                                    lastDragChapter = chapterAtTarget
-                                    performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
-                                } else if (book.chapters.size > 1 && chapterAtTarget != lastDragChapter) {
+                                isDragging = true
+                                lastDragChapter = chapterAtTarget
+                                dragPositionMs = targetMs
+                                performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                            },
+                            onDragUpdate = { targetMs ->
+                                val chapterAtTarget = resolveChapterIndexForPosition(book.chapters, targetMs)
+                                if (book.chapters.size > 1 && chapterAtTarget != lastDragChapter) {
                                     lastDragChapter = chapterAtTarget
                                     performPlayerHaptic(view, PlayerHapticKind.CHAPTER_TICK)
                                 }
                                 dragPositionMs = targetMs
                             },
-                            onValueChangeFinished = {
-                                if (!isDragging) return@Slider
+                            onDragEnd = {
+                                if (!isDragging) return@SegmentedChapterProgressBar
                                 val target = dragPositionMs
                                 isDragging = false
                                 lastDragChapter = -1
                                 performPlayerHaptic(view, PlayerHapticKind.SEEK_STEP)
                                 onSeekTo(target, ListeningTriggerSource.UI)
                             },
-                            track = { sliderState ->
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    SliderDefaults.Track(
-                                        sliderState = sliderState,
-                                        enabled = totalDurationMs > 0L
-                                    )
-                                    if (notchFractions.isNotEmpty()) {
-                                        val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
-                                        Canvas(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(14.dp)
-                                        ) {
-                                            val notchWidth = if (notchFractions.size > 40) 1.5.dp.toPx() else 2.dp.toPx()
-                                            val notchHeight = 10.dp.toPx()
-                                            val top = (size.height - notchHeight) / 2f
-                                            val radius = CornerRadius(notchWidth / 2f, notchWidth / 2f)
-                                            notchFractions.forEach { fraction ->
-                                                val visualFraction = if (isRtl) 1f - fraction else fraction
-                                                val x = (visualFraction * size.width) - notchWidth / 2f
-                                                val color = if (fraction <= sliderState.value) {
-                                                    activeNotchColor
-                                                } else {
-                                                    inactiveNotchColor
-                                                }
-                                                drawRoundRect(
-                                                    color = color,
-                                                    topLeft = Offset(x, top),
-                                                    size = Size(notchWidth, notchHeight),
-                                                    cornerRadius = radius
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                            onDragCancel = {
+                                isDragging = false
+                                lastDragChapter = -1
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    stateDescription = sliderStateDesc
-                                }
+                            onTapSeek = { targetMs ->
+                                performPlayerHaptic(view, PlayerHapticKind.SEEK_STEP)
+                                onSeekTo(targetMs, ListeningTriggerSource.UI)
+                            },
+                            onAccessibilitySeek = { fraction ->
+                                val targetMs = (fraction * totalDurationMs.toFloat())
+                                    .roundToLong()
+                                    .coerceIn(0L, totalDurationMs)
+                                onSeekTo(targetMs, ListeningTriggerSource.UI)
+                            }
                         )
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.CenterStart,
+                                Text(
+                                    text = bookElapsedLabel,
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(
-                                            enabled = chapterTime != null,
-                                            onClickLabel = if (showingChapterTime) "Switch to book time" else "Switch to chapter time"
-                                        ) {
-                                            performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
-                                            showChapterTime = !showChapterTime
+                                        .semantics {
+                                            contentDescription = "Book elapsed $bookElapsedLabel"
                                         }
-                                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = elapsedLabel,
-                                        transitionSpec = {
-                                            fadeIn(animationSpec = tween(durationMillis = 150)) togetherWith
-                                                fadeOut(animationSpec = tween(durationMillis = 100))
-                                        },
-                                        label = "elapsed_time_label"
-                                    ) { label ->
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                                )
 
                                 if (totalDurationMs > 0L) {
+                                    val percentPillColor by animateColorAsState(
+                                        targetValue = if (settings.showUnadjustedPlayerTime) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(durationMillis = 180),
+                                        label = "percent_pill_color"
+                                    )
+                                    val percentInteraction = remember { MutableInteractionSource() }
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .heightIn(min = 36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .heightIn(min = 40.dp)
+                                            .bouncyPress(interactionSource = percentInteraction, pressedScale = 0.94f)
+                                            .clip(CircleShape)
+                                            .background(percentPillColor)
                                             .clickable(
-                                                onClickLabel = if (settings.showUnadjustedPlayerTime) "Hide 1× timings" else "Show 1× timings"
+                                                interactionSource = percentInteraction,
+                                                indication = androidx.compose.foundation.LocalIndication.current,
+                                                onClickLabel = if (settings.showUnadjustedPlayerTime) {
+                                                    "Hide 1× timings"
+                                                } else {
+                                                    "Show 1× timings"
+                                                }
                                             ) {
                                                 performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
                                                 onToggleShowUnadjustedTime()
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
                                         Text(
                                             text = "$listenedPercent%",
@@ -956,54 +1235,51 @@ internal fun PlayerScreenContent(
                                     }
                                 }
 
-                                Box(
-                                    contentAlignment = Alignment.CenterEnd,
+                                Text(
+                                    text = bookRemainingLabel,
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(
-                                            enabled = chapterTime != null,
-                                            onClickLabel = if (showingChapterTime) "Switch to book time" else "Switch to chapter time"
-                                        ) {
-                                            performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
-                                            showChapterTime = !showChapterTime
+                                        .semantics {
+                                            contentDescription = "Book remaining $bookRemainingLabel"
                                         }
-                                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = remainingLabel,
-                                        transitionSpec = {
-                                            fadeIn(animationSpec = tween(durationMillis = 150)) togetherWith
-                                                fadeOut(animationSpec = tween(durationMillis = 100))
-                                        },
-                                        label = "remaining_time_label"
-                                    ) { label ->
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                                )
                             }
                             AnimatedVisibility(
-                                visible = settings.showUnadjustedPlayerTime && totalDurationMs > 0L,
+                                visible = unadjustedLines != null,
                                 enter = expandVertically() + fadeIn(),
                                 exit = shrinkVertically() + fadeOut()
                             ) {
-                                Text(
-                                    text = formatUnadjustedProgressSummary(displayPositionMs, totalDurationMs),
-                                    style = MaterialTheme.typography.labelMedium.tabular(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 2.dp)
-                                )
+                                if (unadjustedLines != null) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                    ) {
+                                        if (unadjustedLines.chapterLine != null) {
+                                            Text(
+                                                text = unadjustedLines.chapterLine,
+                                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            text = unadjustedLines.bookLine,
+                                            style = MaterialTheme.typography.labelMedium.tabular(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1207,9 +1483,10 @@ internal fun PlayerScreenContent(
                             )
                         }
                     }
-                }
-            }
         }
+    }
+
+    val playerSheets: @Composable () -> Unit = {
 
         if (showSpeedSheet) {
             ListeningSpeedSheet(
@@ -1437,8 +1714,80 @@ internal fun PlayerScreenContent(
             }
         }
     }
+
+    if (showChrome) {
+        CoverTheme(
+            coverAccentColor = coverSeed,
+            enabled = matchCoverAccent
+        ) {
+            Box(modifier = modifier.fillMaxSize()) {
+                PlayerBackdrop(
+                    coverSeed = coverSeed,
+                    matchCoverAccent = matchCoverAccent,
+                    verticalFocusFraction = 0.24f
+                )
+
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    topBar = {
+                        TopAppBar(
+                            navigationIcon = {
+                                Box(modifier = Modifier.size(48.dp))
+                            },
+                            title = {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    PlayerDragHandlePill(onClick = onBack)
+                                }
+                            },
+                            actions = {
+                                BouncyIconButton(
+                                    onClick = {
+                                        performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                                        onOpenChapterInjector()
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = "Open Chapter Injector"
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent
+                            )
+                        )
+                    }
+                ) { innerPadding ->
+                    playerBody(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(innerPadding)
+                            .padding(horizontal = 24.dp)
+                            .padding(bottom = 28.dp)
+                    )
+                }
+            }
+            playerSheets()
+        }
+    } else {
+        playerBody(
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = bottomContentPadding + 28.dp)
+        )
+        playerSheets()
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnifiedPlayerSummariesScreen(
     book: SavedBookRecord,
@@ -1471,6 +1820,8 @@ fun UnifiedPlayerSummariesScreen(
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
+    val density = LocalDensity.current
     val pagerState = rememberPagerState(initialPage = 0) { 2 }
     val scope = rememberCoroutineScope()
     val flingBehavior = PagerDefaults.flingBehavior(
@@ -1478,67 +1829,338 @@ fun UnifiedPlayerSummariesScreen(
         pagerSnapDistance = PagerSnapDistance.atMost(1),
         snapPositionalThreshold = 0.25f
     )
+    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
+        resolveBookCoverSeedColor(book, matchCoverAccent)
+    }
+
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    var openActionsTrigger by remember(book.id) { mutableIntStateOf(0) }
+
+    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dismissVelocityThresholdPx = with(density) { 900.dp.toPx() }
+    val maxDragPx = with(density) { 360.dp.toPx() }
+
+    val finishDismissDrag: (Float) -> Unit = { velocityY ->
+        if (!isDismissing) {
+            if (
+                shouldDismissPlayerOnSwipeDown(
+                    dragOffsetPx = dragOffsetPx,
+                    velocityYPxPerSec = velocityY,
+                    distanceThresholdPx = dismissThresholdPx,
+                    velocityThresholdPxPerSec = dismissVelocityThresholdPx
+                )
+            ) {
+                isDismissing = true
+                performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                // ux: keep dragOffsetPx in place so the screen exits smoothly without snapping back
+                onBack()
+            } else {
+                val startOffset = dragOffsetPx
+                settleJob?.cancel()
+                settleJob = scope.launch {
+                    val anim = Animatable(startOffset)
+                    anim.animateTo(0f, animationSpec = ExpressiveMotion.SmoothSettleSpec) {
+                        dragOffsetPx = value
+                    }
+                }
+            }
+        }
+    }
+
+    val nestedScrollConnection = remember(pagerState, maxDragPx, dismissThresholdPx, dismissVelocityThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || isDismissing) return Offset.Zero
+                if (dragOffsetPx > 0f && available.y != 0f) {
+                    settleJob?.cancel()
+                    val next = (dragOffsetPx + available.y).coerceIn(0f, maxDragPx)
+                    val consumedY = next - dragOffsetPx
+                    dragOffsetPx = next
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput || isDismissing) return Offset.Zero
+                // guard: require settledPage == 0 so a fast downward swipe from Summaries stops at Player
+                val atPlayerTop = pagerState.settledPage == 0 &&
+                    pagerState.currentPage == 0 &&
+                    pagerState.currentPageOffsetFraction <= 0.001f
+                if (atPlayerTop && available.y > 0f) {
+                    settleJob?.cancel()
+                    val next = (dragOffsetPx + available.y).coerceIn(0f, maxDragPx)
+                    val consumedY = next - dragOffsetPx
+                    dragOffsetPx = next
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetPx > 0f) {
+                    finishDismissDrag(available.y)
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dragOffsetPx > 0f && !isDismissing) {
+                    finishDismissDrag(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val pagerProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+    val playerChromeAlpha = (1f - pagerProgress * 2f).coerceIn(0f, 1f)
+    val summariesChromeAlpha = ((pagerProgress - 0.5f) * 2f).coerceIn(0f, 1f)
+    val dismissFraction = (dragOffsetPx / maxDragPx).coerceIn(0f, 1f)
 
     // ux: intercept Back on the Summaries page so listeners return to Playback before Library
     BackHandler(enabled = pagerState.currentPage == 1) {
         scope.launch { pagerState.animateScrollToPage(0) }
     }
 
-    VerticalPager(
-        state = pagerState,
-        flingBehavior = flingBehavior,
-        beyondViewportPageCount = 1,
-        modifier = modifier.fillMaxSize()
-    ) { page ->
-        if (page == 0) {
-            PlayerScreen(
-                book = book,
-                playback = playback,
-                settings = settings,
-                listeningHistory = listeningHistory,
+    CoverTheme(
+        coverAccentColor = coverSeed,
+        enabled = matchCoverAccent
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .nestedScroll(nestedScrollConnection)
+                .graphicsLayer {
+                    translationY = dragOffsetPx
+                    val scale = 1f - 0.04f * dismissFraction
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - 0.25f * dismissFraction
+                }
+        ) {
+            PlayerBackdrop(
+                coverSeed = coverSeed,
                 matchCoverAccent = matchCoverAccent,
-                onBack = onBack,
-                onTogglePlayPause = onTogglePlayPause,
-                onSeekTo = onSeekTo,
-                onSpeedChanged = onSpeedChanged,
-                onToggleShowUnadjustedTime = onToggleShowUnadjustedTime,
-                onOpenSummaries = {
-                    scope.launch { pagerState.animateScrollToPage(1) }
-                },
-                onOpenChapterInjector = { onOpenChapterInjector(book.id) }
+                verticalFocusFraction = 0.24f - 0.10f * pagerProgress
             )
-        } else {
-            BookScreen(
-                book = book,
-                defaultListeningSpeed = settings.defaultListeningSpeed,
-                matchCoverAccent = matchCoverAccent,
-                isBusy = isBusy,
-                onBack = onBack,
-                onPlay = {
-                    scope.launch { pagerState.animateScrollToPage(0) }
-                },
-                onLinkAudioFile = onLinkAudioFile,
-                onSyncSummariesChanged = onSyncSummariesChanged,
-                onMatchSummaryToPlayback = onMatchSummaryToPlayback,
-                onGenerateSummary = onGenerateSummary,
-                onSummaryChanged = onSummaryChanged,
-                onCopySummaryPrompt = onCopySummaryPrompt,
-                onReadClipboard = onReadClipboard,
-                onBookmarkChanged = onBookmarkChanged,
-                onSpeedChanged = { _, newSpeed -> onSpeedChanged(newSpeed) },
-                onUpdateMetadata = onUpdateMetadata,
-                onPickBookCover = onPickBookCover,
-                onFetchBookCover = onFetchBookCover,
-                onClearBookCover = onClearBookCover,
-                onRescanAudioMetadata = onRescanAudioMetadata,
-                onOpenChapterInjector = onOpenChapterInjector,
-                onToggleBookRead = onToggleBookRead,
-                onDeleteBook = onDeleteBook,
-                onReturnToPlayer = {
-                    scope.launch { pagerState.animateScrollToPage(0) }
-                },
-                snackbarHost = snackbarHost
-            )
+
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                snackbarHost = snackbarHost,
+                topBar = {
+                    val topBarDragModifier = Modifier.pointerInput(pagerState, maxDragPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                settleJob?.cancel()
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                val atPlayer = pagerState.settledPage == 0 && pagerState.currentPage == 0
+                                if (!atPlayer || isDismissing) return@detectVerticalDragGestures
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                if (dragAmount > 0f || dragOffsetPx > 0f) {
+                                    change.consume()
+                                    dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(0f, maxDragPx)
+                                }
+                            },
+                            onDragEnd = {
+                                if (dragOffsetPx > 0f) {
+                                    finishDismissDrag(velocityTracker.calculateVelocity().y)
+                                }
+                            },
+                            onDragCancel = {
+                                if (dragOffsetPx > 0f) {
+                                    finishDismissDrag(0f)
+                                }
+                            }
+                        )
+                    }
+
+                    TopAppBar(
+                        modifier = topBarDragModifier,
+                        navigationIcon = {
+                            Box(modifier = Modifier.size(48.dp)) {
+                                if (summariesChromeAlpha > 0.01f) {
+                                    BouncyIconButton(
+                                        onClick = onBack,
+                                        enabled = summariesChromeAlpha > 0.5f,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .graphicsLayer { alpha = summariesChromeAlpha }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back to Library"
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        title = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (playerChromeAlpha > 0.01f) {
+                                    PlayerDragHandlePill(
+                                        onClick = onBack,
+                                        modifier = Modifier.graphicsLayer { alpha = playerChromeAlpha }
+                                    )
+                                }
+                                if (summariesChromeAlpha > 0.01f) {
+                                    val playerPillInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = {
+                                            scope.launch { pagerState.animateScrollToPage(0) }
+                                        },
+                                        enabled = summariesChromeAlpha > 0.5f,
+                                        interactionSource = playerPillInteraction,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .graphicsLayer { alpha = summariesChromeAlpha }
+                                            .bouncyPress(interactionSource = playerPillInteraction, pressedScale = 0.96f)
+                                            .semantics {
+                                                stateDescription = "Swipe down or tap to return to player"
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Player",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        actions = {
+                            Box(modifier = Modifier.size(48.dp)) {
+                                if (playerChromeAlpha > 0.01f) {
+                                    BouncyIconButton(
+                                        onClick = {
+                                            performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
+                                            onOpenChapterInjector(book.id)
+                                        },
+                                        enabled = playerChromeAlpha > 0.5f,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .graphicsLayer { alpha = playerChromeAlpha }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = "Open Chapter Injector"
+                                        )
+                                    }
+                                }
+                                if (summariesChromeAlpha > 0.01f) {
+                                    BouncyIconButton(
+                                        onClick = { openActionsTrigger++ },
+                                        enabled = summariesChromeAlpha > 0.5f,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .graphicsLayer { alpha = summariesChromeAlpha }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Book actions"
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent
+                        )
+                    )
+                }
+            ) { innerPadding ->
+                VerticalPager(
+                    state = pagerState,
+                    flingBehavior = flingBehavior,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding())
+                ) { page ->
+                    if (page == 0) {
+                        PlayerScreen(
+                            book = book,
+                            playback = playback,
+                            settings = settings,
+                            listeningHistory = listeningHistory,
+                            matchCoverAccent = matchCoverAccent,
+                            showChrome = false,
+                            bottomContentPadding = innerPadding.calculateBottomPadding(),
+                            onBack = onBack,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeekTo = onSeekTo,
+                            onSpeedChanged = onSpeedChanged,
+                            onToggleShowUnadjustedTime = onToggleShowUnadjustedTime,
+                            onOpenSummaries = {
+                                scope.launch { pagerState.animateScrollToPage(1) }
+                            },
+                            onOpenChapterInjector = { onOpenChapterInjector(book.id) }
+                        )
+                    } else {
+                        BookScreen(
+                            book = book,
+                            defaultListeningSpeed = settings.defaultListeningSpeed,
+                            matchCoverAccent = matchCoverAccent,
+                            isBusy = isBusy,
+                            onBack = onBack,
+                            onPlay = {
+                                scope.launch { pagerState.animateScrollToPage(0) }
+                            },
+                            onLinkAudioFile = onLinkAudioFile,
+                            onSyncSummariesChanged = onSyncSummariesChanged,
+                            onMatchSummaryToPlayback = onMatchSummaryToPlayback,
+                            onGenerateSummary = onGenerateSummary,
+                            onSummaryChanged = onSummaryChanged,
+                            onCopySummaryPrompt = onCopySummaryPrompt,
+                            onReadClipboard = onReadClipboard,
+                            onBookmarkChanged = onBookmarkChanged,
+                            onSpeedChanged = { _, newSpeed -> onSpeedChanged(newSpeed) },
+                            onUpdateMetadata = onUpdateMetadata,
+                            onPickBookCover = onPickBookCover,
+                            onFetchBookCover = onFetchBookCover,
+                            onClearBookCover = onClearBookCover,
+                            onRescanAudioMetadata = onRescanAudioMetadata,
+                            onOpenChapterInjector = onOpenChapterInjector,
+                            onToggleBookRead = onToggleBookRead,
+                            onDeleteBook = onDeleteBook,
+                            onReturnToPlayer = {
+                                scope.launch { pagerState.animateScrollToPage(0) }
+                            },
+                            showChrome = false,
+                            bottomContentPadding = innerPadding.calculateBottomPadding(),
+                            openActionsTrigger = openActionsTrigger,
+                            snackbarHost = snackbarHost
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1587,6 +2209,8 @@ private fun PlayerScreenYellowCoverPreview() {
                 listeningHistory = emptyList(),
                 coverSeed = Color(0xFFF4D03F),
                 matchCoverAccent = true,
+                showChrome = true,
+                bottomContentPadding = 0.dp,
                 onBack = {},
                 onTogglePlayPause = {},
                 onSeekTo = { _, _ -> },

@@ -397,6 +397,9 @@ fun ChapterDecoderApp(
                                 onToggleBookRead = { bookId, isRead -> viewModel.toggleBookRead(bookId, isRead) },
                                 onDeleteBook = { bookId -> viewModel.deleteBook(bookId) },
                                 onReturnToPlayer = null,
+                                showChrome = true,
+                                bottomContentPadding = 0.dp,
+                                openActionsTrigger = 0,
                                 snackbarHost = snackbarHost
                             )
                         }

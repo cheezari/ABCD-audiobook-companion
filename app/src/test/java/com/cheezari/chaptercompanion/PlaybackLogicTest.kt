@@ -1,6 +1,9 @@
 package com.cheezari.chaptercompanion
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackLogicTest {
@@ -143,26 +146,134 @@ class PlaybackLogicTest {
     }
 
     @Test
-    fun computeChapterNotchFractionsFiltersSortsAndDeduplicates() {
-        val chapters = listOf(
-            FinalChapter(0.0, "Prologue", 60.0),
-            FinalChapter(50.0, "Chapter 1", 50.0),
-            FinalChapter(50.05, "Duplicate", 50.0),
-            FinalChapter(100.0, "Chapter 2", 100.0),
-            FinalChapter(Double.NaN, "Bad", 10.0),
-            FinalChapter(250.0, "Out of range", 10.0),
-            FinalChapter(200.0, "End", 0.0)
-        )
-        val notches = computeChapterNotchFractions(chapters, totalDurationMs = 200_000L)
-        assertEquals(2, notches.size)
-        assertEquals(0.25f, notches[0], 0.0001f)
-        assertEquals(0.50f, notches[1], 0.0001f)
+    fun computeChapterBarSegmentsHandlesEmptySingleAndMonotonicBounds() {
+        assertEquals(emptyList<ChapterBarSegment>(), computeChapterBarSegments(emptyList(), totalDurationMs = 0L))
 
-        assertEquals(emptyList<Float>(), computeChapterNotchFractions(chapters, totalDurationMs = 0L))
-        assertEquals(
-            emptyList<Float>(),
-            computeChapterNotchFractions(listOf(FinalChapter(0.0, "Only", 60.0)), totalDurationMs = 60_000L)
+        val single = computeChapterBarSegments(emptyList(), totalDurationMs = 120_000L)
+        assertEquals(1, single.size)
+        assertEquals(ChapterBarSegment(1, 0L, 120_000L, 0f, 1f), single[0])
+
+        val oneChapter = computeChapterBarSegments(listOf(FinalChapter(0.0, "Only", 60.0)), totalDurationMs = 60_000L)
+        assertEquals(1, oneChapter.size)
+        assertEquals(0L, oneChapter[0].startMs)
+        assertEquals(60_000L, oneChapter[0].endMs)
+
+        val chapters = listOf(
+            FinalChapter(10.0, "Ch 1", 40.0),
+            FinalChapter(50.0, "Ch 2", 50.0),
+            FinalChapter(Double.NaN, "Bad", 10.0),
+            FinalChapter(250.0, "Past end", 10.0)
         )
+        val segments = computeChapterBarSegments(chapters, totalDurationMs = 200_000L)
+        assertEquals(4, segments.size)
+        assertEquals(0L, segments[0].startMs)
+        assertEquals(50_000L, segments[0].endMs)
+        assertEquals(50_000L, segments[1].startMs)
+        assertEquals(50_000L, segments[1].endMs)
+        assertEquals(50_000L, segments[2].startMs)
+        assertEquals(200_000L, segments[2].endMs)
+        assertEquals(200_000L, segments[3].startMs)
+        assertEquals(200_000L, segments[3].endMs)
+        assertEquals(0f, segments.first().startFraction, 0.0001f)
+        assertEquals(1f, segments.last().endFraction, 0.0001f)
+    }
+
+    @Test
+    fun layoutChapterBarRectsRespectsMinWidthAndNeverOverflows() {
+        val single = listOf(ChapterBarSegment(1, 0L, 100_000L, 0f, 1f))
+        val singleRects = layoutChapterBarRects(single, totalWidthPx = 300f, preferredGapPx = 4f, minSegmentWidthPx = 4f)
+        assertEquals(1, singleRects.size)
+        assertEquals(0f, singleRects[0].leftPx, 0.001f)
+        assertEquals(300f, singleRects[0].rightPx, 0.001f)
+
+        val uneven = listOf(
+            ChapterBarSegment(1, 0L, 1_000L, 0f, 0.001f),
+            ChapterBarSegment(2, 1_000L, 500_000L, 0.001f, 0.5f),
+            ChapterBarSegment(3, 500_000L, 1_000_000L, 0.5f, 1f)
+        )
+        val unevenRects = layoutChapterBarRects(uneven, totalWidthPx = 300f, preferredGapPx = 4f, minSegmentWidthPx = 8f)
+        assertEquals(3, unevenRects.size)
+        assertTrue((unevenRects[0].rightPx - unevenRects[0].leftPx) >= 8f)
+        assertEquals(300f, unevenRects.last().rightPx, 0.001f)
+        for (i in 0 until unevenRects.lastIndex) {
+            assertTrue(unevenRects[i].rightPx <= unevenRects[i + 1].leftPx)
+        }
+
+        val many = List(80) { i ->
+            val start = i.toFloat() / 80f
+            val end = (i + 1).toFloat() / 80f
+            ChapterBarSegment(i + 1, i * 1_000L, (i + 1) * 1_000L, start, end)
+        }
+        val manyRects = layoutChapterBarRects(many, totalWidthPx = 320f, preferredGapPx = 4f, minSegmentWidthPx = 4f)
+        assertEquals(80, manyRects.size)
+        assertEquals(0f, manyRects.first().leftPx, 0.001f)
+        assertEquals(320f, manyRects.last().rightPx, 0.001f)
+        for (i in 0 until manyRects.lastIndex) {
+            assertTrue(manyRects[i].rightPx <= manyRects[i + 1].leftPx + 0.001f)
+        }
+    }
+
+    @Test
+    fun mapChapterBarXAndPlayheadRoundTripInLtrAndRtl() {
+        val segments = listOf(
+            ChapterBarSegment(1, 0L, 100_000L, 0f, 0.5f),
+            ChapterBarSegment(2, 100_000L, 200_000L, 0.5f, 1f)
+        )
+        val rects = layoutChapterBarRects(segments, totalWidthPx = 210f, preferredGapPx = 10f, minSegmentWidthPx = 4f)
+
+        assertEquals(0L, mapChapterBarXToPositionMs(-20f, rects, 210f, 200_000L, isRtl = false))
+        assertEquals(200_000L, mapChapterBarXToPositionMs(250f, rects, 210f, 200_000L, isRtl = false))
+        assertEquals(100_000L, mapChapterBarXToPositionMs(105f, rects, 210f, 200_000L, isRtl = false))
+
+        val ltrX = computeChapterBarPlayheadX(50_000L, rects, 210f, isRtl = false)
+        assertEquals(50f, ltrX, 0.1f)
+        assertEquals(50_000L, mapChapterBarXToPositionMs(ltrX, rects, 210f, 200_000L, isRtl = false))
+
+        val rtlX = computeChapterBarPlayheadX(50_000L, rects, 210f, isRtl = true)
+        assertEquals(160f, rtlX, 0.1f)
+        assertEquals(50_000L, mapChapterBarXToPositionMs(rtlX, rects, 210f, 200_000L, isRtl = true))
+    }
+
+    @Test
+    fun formatUnadjustedPlayerTimeLinesReturnsChapterAndBookLines() {
+        assertNull(formatUnadjustedPlayerTimeLines(positionMs = 10_000L, totalDurationMs = 0L, chapterTime = null))
+
+        val withChapter = formatUnadjustedPlayerTimeLines(
+            positionMs = 1_800_000L,
+            totalDurationMs = 7_200_000L,
+            chapterTime = ChapterTimeProgress(elapsedMs = 300_000L, remainingMs = 600_000L, durationMs = 900_000L)
+        )
+        assertEquals(
+            UnadjustedPlayerTimeLines(
+                chapterLine = "Chapter 00:05:00 / 00:15:00",
+                bookLine = "Book 00:30:00 / 02:00:00"
+            ),
+            withChapter
+        )
+
+        val withoutChapter = formatUnadjustedPlayerTimeLines(
+            positionMs = 1_800_000L,
+            totalDurationMs = 7_200_000L,
+            chapterTime = null
+        )
+        assertEquals(
+            UnadjustedPlayerTimeLines(
+                chapterLine = null,
+                bookLine = "Book 00:30:00 / 02:00:00"
+            ),
+            withoutChapter
+        )
+    }
+
+    @Test
+    fun shouldDismissPlayerOnSwipeDownChecksDistanceAndVelocity() {
+        assertFalse(shouldDismissPlayerOnSwipeDown(0f, 2000f, 120f, 900f))
+        assertFalse(shouldDismissPlayerOnSwipeDown(-40f, 2000f, 120f, 900f))
+        assertFalse(shouldDismissPlayerOnSwipeDown(60f, 300f, 120f, 900f))
+        assertFalse(shouldDismissPlayerOnSwipeDown(15f, 1200f, 120f, 900f))
+        assertTrue(shouldDismissPlayerOnSwipeDown(120f, 0f, 120f, 900f))
+        assertTrue(shouldDismissPlayerOnSwipeDown(24f, 900f, 120f, 900f))
+        assertTrue(shouldDismissPlayerOnSwipeDown(40f, 1200f, 120f, 900f))
     }
 
     @Test

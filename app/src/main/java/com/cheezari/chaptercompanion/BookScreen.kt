@@ -62,6 +62,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -106,6 +108,9 @@ fun BookScreen(
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
     onDeleteBook: (bookId: String) -> Unit,
     onReturnToPlayer: (() -> Unit)?,
+    showChrome: Boolean,
+    bottomContentPadding: Dp,
+    openActionsTrigger: Int,
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -130,98 +135,17 @@ fun BookScreen(
         showEditSummaryDialog = true
     }
 
-    CoverTheme(
-        coverAccentColor = coverSeed,
-        enabled = matchCoverAccent
-    ) {
-        Box(modifier = modifier.fillMaxSize()) {
-            PlayerBackdrop(
-                coverSeed = coverSeed,
-                matchCoverAccent = matchCoverAccent
-            )
+    LaunchedEffect(openActionsTrigger) {
+        if (openActionsTrigger > 0) {
+            showActionsSheet = true
+        }
+    }
 
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                snackbarHost = snackbarHost,
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            if (onReturnToPlayer != null) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    val playerPillInteraction = remember { MutableInteractionSource() }
-                                    Surface(
-                                        onClick = onReturnToPlayer,
-                                        interactionSource = playerPillInteraction,
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier
-                                            .heightIn(min = 40.dp)
-                                            .bouncyPress(interactionSource = playerPillInteraction, pressedScale = 0.96f)
-                                            .semantics {
-                                                stateDescription = "Swipe down or tap to return to player"
-                                            }
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Player",
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        navigationIcon = {
-                            BouncyIconButton(
-                                onClick = onBack,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back to Library"
-                                )
-                            }
-                        },
-                        actions = {
-                            BouncyIconButton(
-                                onClick = { showActionsSheet = true },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Book actions"
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent
-                        )
-                    )
-                }
-            ) { innerPadding ->
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(innerPadding)
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 32.dp)
-                ) {
+    val bookScrollContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = contentModifier
+        ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -504,9 +428,10 @@ fun BookScreen(
                             listeningSpeed = effectiveSpeed
                         )
                     }
-                }
-            }
         }
+    }
+
+    val bookSheetsAndDialogs: @Composable () -> Unit = {
 
         if (showSpeedSheet) {
             ListeningSpeedSheet(
@@ -877,5 +802,113 @@ fun BookScreen(
                 }
             )
         }
+    }
+
+    if (showChrome) {
+        CoverTheme(
+            coverAccentColor = coverSeed,
+            enabled = matchCoverAccent
+        ) {
+            Box(modifier = modifier.fillMaxSize()) {
+                PlayerBackdrop(
+                    coverSeed = coverSeed,
+                    matchCoverAccent = matchCoverAccent,
+                    verticalFocusFraction = 0.24f
+                )
+
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    snackbarHost = snackbarHost,
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                if (onReturnToPlayer != null) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val playerPillInteraction = remember { MutableInteractionSource() }
+                                        Surface(
+                                            onClick = onReturnToPlayer,
+                                            interactionSource = playerPillInteraction,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier
+                                                .heightIn(min = 40.dp)
+                                                .bouncyPress(interactionSource = playerPillInteraction, pressedScale = 0.96f)
+                                                .semantics {
+                                                    stateDescription = "Swipe down or tap to return to player"
+                                                }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Player",
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            navigationIcon = {
+                                BouncyIconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back to Library"
+                                    )
+                                }
+                            },
+                            actions = {
+                                BouncyIconButton(
+                                    onClick = { showActionsSheet = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Book actions"
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent
+                            )
+                        )
+                    }
+                ) { innerPadding ->
+                    bookScrollContent(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(innerPadding)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 32.dp)
+                    )
+                }
+            }
+            bookSheetsAndDialogs()
+        }
+    } else {
+        bookScrollContent(
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = bottomContentPadding + 32.dp)
+        )
+        bookSheetsAndDialogs()
     }
 }
