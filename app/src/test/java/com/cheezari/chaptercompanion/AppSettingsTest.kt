@@ -153,6 +153,28 @@ class AppSettingsTest {
     }
 
     @Test
+    fun buildOpenRouterSummaryPromptsPremiumMatchesExternalCopyPrompt() {
+        val external = buildExternalAiSummaryPrompt(title = "Dune", author = "Frank Herbert")
+        val premium = buildOpenRouterSummaryPrompts(
+            style = SummaryPromptStyle.PREMIUM,
+            customPrompt = "",
+            title = "Dune",
+            author = "Frank Herbert"
+        )
+        assertEquals(external, premium.userPrompt)
+        assertTrue(premium.systemPrompt.contains("spoiler-safe"))
+        assertEquals(
+            listOf(
+                SummaryPromptStyle.BULLETS,
+                SummaryPromptStyle.COMPANION,
+                SummaryPromptStyle.PREMIUM,
+                SummaryPromptStyle.CUSTOM
+            ),
+            SummaryPromptStyle.entries
+        )
+    }
+
+    @Test
     fun buildExternalAiSummaryPromptFormatsTitleAuthorAndRules() {
         val withAuthor = buildExternalAiSummaryPrompt(title = "Dune", author = "Frank Herbert")
         assertTrue(withAuthor.contains(""""Dune" by Frank Herbert"""))

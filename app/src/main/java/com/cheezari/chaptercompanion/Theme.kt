@@ -542,11 +542,26 @@ private fun animateAbcdColorScheme(target: ColorScheme): ColorScheme {
     )
 }
 
+internal enum class ResolvedAppThemeSource {
+    CURRENT_BOOK_COVER,
+    DYNAMIC_COLOR,
+    TERRACOTTA
+}
+
+internal fun resolveAppThemeSource(
+    hasCurrentBookCoverAccent: Boolean,
+    supportsDynamicColor: Boolean
+): ResolvedAppThemeSource = when {
+    hasCurrentBookCoverAccent -> ResolvedAppThemeSource.CURRENT_BOOK_COVER
+    supportsDynamicColor -> ResolvedAppThemeSource.DYNAMIC_COLOR
+    else -> ResolvedAppThemeSource.TERRACOTTA
+}
+
 @Composable
 fun AbcdTheme(
     themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
-    accentPreset: AccentPreset = AccentPreset.AMBER,
-    useDynamicColor: Boolean = false,
+    coverAccentColor: Color? = null,
+    coverAccentIntensity: Float = DEFAULT_ACCENT_INTENSITY,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -555,13 +570,26 @@ fun AbcdTheme(
         ThemeModeOption.DARK -> true
     }
 
-    val colorScheme = when {
-        useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val themeSource = resolveAppThemeSource(
+        hasCurrentBookCoverAccent = coverAccentColor != null,
+        supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    )
+    val colorScheme = when (themeSource) {
+        ResolvedAppThemeSource.CURRENT_BOOK_COVER -> {
+            val seed = coverAccentColor!!
+            if (useDark) buildCalmDarkScheme(seed, coverAccentIntensity) else buildCalmLightScheme(seed, coverAccentIntensity)
         }
-        else -> {
-            val seed = Color(accentPreset.hexColor)
+        ResolvedAppThemeSource.DYNAMIC_COLOR -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val context = LocalContext.current
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                val fallback = Color(AccentPreset.TERRACOTTA.hexColor)
+                if (useDark) buildCalmDarkScheme(fallback) else buildCalmLightScheme(fallback)
+            }
+        }
+        ResolvedAppThemeSource.TERRACOTTA -> {
+            val seed = Color(AccentPreset.TERRACOTTA.hexColor)
             if (useDark) buildCalmDarkScheme(seed) else buildCalmLightScheme(seed)
         }
     }

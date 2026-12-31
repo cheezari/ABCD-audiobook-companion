@@ -130,4 +130,24 @@ class ThemeColorTest {
         assertEquals(seed, defaultColor)
         assertTrue("Expected boosted saturation > base, got $boostedSat vs $baseSat", boostedSat > baseSat)
     }
+
+    @Test
+    fun resolveAppThemeSourcePrefersCoverThenDynamicThenTerracotta() {
+        assertEquals(
+            ResolvedAppThemeSource.CURRENT_BOOK_COVER,
+            resolveAppThemeSource(hasCurrentBookCoverAccent = true, supportsDynamicColor = true)
+        )
+        assertEquals(
+            ResolvedAppThemeSource.CURRENT_BOOK_COVER,
+            resolveAppThemeSource(hasCurrentBookCoverAccent = true, supportsDynamicColor = false)
+        )
+        assertEquals(
+            ResolvedAppThemeSource.DYNAMIC_COLOR,
+            resolveAppThemeSource(hasCurrentBookCoverAccent = false, supportsDynamicColor = true)
+        )
+        assertEquals(
+            ResolvedAppThemeSource.TERRACOTTA,
+            resolveAppThemeSource(hasCurrentBookCoverAccent = false, supportsDynamicColor = false)
+        )
+    }
 }

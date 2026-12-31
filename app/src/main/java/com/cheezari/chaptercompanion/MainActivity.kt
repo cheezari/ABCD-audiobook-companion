@@ -92,11 +92,29 @@ fun ChapterDecoderRoot(
     viewModel: AbcdAppViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val playbackState by viewModel.playbackState.collectAsState()
+    val currentBook = remember(playbackState.activeBookId, uiState.lastPlayedBookId, uiState.savedBooks) {
+        val currentBookId = resolveCurrentBookId(
+            activePlaybackBookId = playbackState.activeBookId,
+            lastPlayedBookId = uiState.lastPlayedBookId,
+            books = uiState.savedBooks
+        )
+        currentBookId?.let { id -> uiState.savedBooks.firstOrNull { it.id == id } }
+    }
+    val currentBookSeed = remember(
+        currentBook?.id,
+        currentBook?.coverFilePath,
+        currentBook?.customAccentColor,
+        currentBook?.updatedAtMillis
+    ) {
+        currentBook?.let { resolveBookCoverSeedColor(it, matchCoverAccent = true) }
+    }
+    val currentBookIntensity = currentBook?.accentIntensity ?: DEFAULT_ACCENT_INTENSITY
 
     AbcdTheme(
         themeMode = uiState.appSettings.themeMode,
-        accentPreset = uiState.appSettings.accentPreset,
-        useDynamicColor = uiState.appSettings.useDynamicColor
+        coverAccentColor = currentBookSeed,
+        coverAccentIntensity = currentBookIntensity
     ) {
         ChapterDecoderApp(
             uiState = uiState,
@@ -307,7 +325,7 @@ fun ChapterDecoderApp(
                             books = uiState.savedBooks,
                             currentBookId = currentBookId,
                             defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
-                            matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                            matchCoverAccent = true,
                             libraryFilter = uiState.appSettings.libraryFilter,
                             librarySort = uiState.appSettings.librarySort,
                             isBusy = uiState.isBusy,
@@ -371,7 +389,7 @@ fun ChapterDecoderApp(
                             BookScreen(
                                 book = book,
                                 defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
-                                matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                                matchCoverAccent = true,
                                 isBusy = uiState.isBusy,
                                 openLibraryChoices = uiState.openLibraryCoverPicker
                                     ?.takeIf { it.bookId == book.id }
@@ -455,7 +473,7 @@ fun ChapterDecoderApp(
                                 playback = playbackState,
                                 settings = uiState.appSettings,
                                 listeningHistory = uiState.listeningHistory,
-                                matchCoverAccent = uiState.appSettings.matchCoverAccent,
+                                matchCoverAccent = true,
                                 isBusy = uiState.isBusy,
                                 openLibraryChoices = uiState.openLibraryCoverPicker
                                     ?.takeIf { it.bookId == book.id }

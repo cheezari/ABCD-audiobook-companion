@@ -1,9 +1,9 @@
 package com.cheezari.chaptercompanion
 
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,35 +12,41 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,7 +67,9 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -75,9 +83,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -114,9 +127,11 @@ fun SettingsScreen(
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showApiKeySheet by remember { mutableStateOf(false) }
+    var showOpenRouterHelpDialog by remember { mutableStateOf(false) }
     var apiKeyDraft by remember(settings.openRouterApiKey) { mutableStateOf(settings.openRouterApiKey) }
     var showCustomPromptSheet by remember { mutableStateOf(false) }
     var customPromptDraft by remember(settings.customSummaryPrompt) { mutableStateOf(settings.customSummaryPrompt) }
@@ -175,7 +190,7 @@ fun SettingsScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.padding(horizontal = 24.dp)
                         ) {
                             Text(
@@ -195,68 +210,13 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-
-                            Text(
-                                text = "Accent Color",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AccentPreset.entries.forEach { preset ->
-                                    val selected = !settings.useDynamicColor && settings.accentPreset == preset
-                                    ColorSwatchCircle(
-                                        color = Color(preset.hexColor),
-                                        selected = selected,
-                                        onClick = {
-                                            onUpdateSettings {
-                                                it.copy(
-                                                    accentPreset = preset,
-                                                    useDynamicColor = false
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    FilterChip(
-                                        selected = settings.useDynamicColor,
-                                        onClick = {
-                                            onUpdateSettings {
-                                                it.copy(useDynamicColor = !it.useDynamicColor)
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.Palette,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = { Text("Dynamic") }
-                                    )
-                                }
-                            }
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        IslandSwitchRow(
-                            title = "Match book cover color",
-                            summary = { Text("Tints the active card and Book Page only") },
-                            checked = settings.matchCoverAccent,
-                            onCheckedChange = { checked ->
-                                onUpdateSettings { it.copy(matchCoverAccent = checked) }
-                            },
-                            leading = { Icon(Icons.Rounded.Palette, contentDescription = null) }
-                        )
                     }
                 }
 
-                item(key = "listening_summaries") {
+                item(key = "listening") {
                     SettingsIsland(
-                        title = "Listening & Summaries",
+                        title = "Listening",
                         containerColor = MaterialTheme.colorScheme.secondaryContainer
                     ) {
                         IslandRow(
@@ -277,16 +237,7 @@ fun SettingsScreen(
                             onCheckedChange = { checked ->
                                 onUpdateSettings { it.copy(skipSilenceEnabled = checked) }
                             },
-                            leading = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) }
-                        )
-                        IslandSwitchRow(
-                            title = "Show 1× timings",
-                            summary = { Text("Shows 1× elapsed and 1× total duration below the player percentage") },
-                            checked = settings.showUnadjustedPlayerTime,
-                            onCheckedChange = { checked ->
-                                onUpdateSettings { it.copy(showUnadjustedPlayerTime = checked) }
-                            },
-                            leading = { Icon(Icons.Rounded.Schedule, contentDescription = null) }
+                            leading = { Icon(Icons.Rounded.SkipNext, contentDescription = null) }
                         )
                         Column(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -311,7 +262,15 @@ fun SettingsScreen(
                                 value = settings.volumeBoostDb.toFloat(),
                                 onValueChange = { raw ->
                                     val clamped = clampVolumeBoostDb(raw.roundToInt())
-                                    onUpdateSettings { it.copy(volumeBoostDb = clamped) }
+                                    if (clamped != settings.volumeBoostDb) {
+                                        val haptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                                        } else {
+                                            HapticFeedbackConstants.CLOCK_TICK
+                                        }
+                                        view.performHapticFeedback(haptic)
+                                        onUpdateSettings { it.copy(volumeBoostDb = clamped) }
+                                    }
                                 },
                                 valueRange = 0f..15f,
                                 steps = 14,
@@ -342,96 +301,28 @@ fun SettingsScreen(
                                 }
                             )
                         }
-                        IslandRow(
-                            title = "OpenRouter API Key",
-                            summary = {
-                                Text(
-                                    if (settings.openRouterApiKey.isNotBlank()) "Configured" else "Not set"
-                                )
-                            },
-                            leading = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                            onClick = {
-                                apiKeyDraft = settings.openRouterApiKey
-                                showApiKeySheet = true
-                            }
-                        )
-                        IslandSwitchRow(
-                            title = "Use free models only",
-                            summary = {
-                                Text(
-                                    if (settings.useFreeApisOnly) "Routes through openrouter/free"
-                                    else "Allows paid models via openrouter/auto"
-                                )
-                            },
-                            checked = settings.useFreeApisOnly,
-                            onCheckedChange = { checked ->
-                                onUpdateSettings { it.copy(useFreeApisOnly = checked) }
-                            },
-                            leading = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) }
-                        )
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Summary Style",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                SummaryPromptStyle.entries.forEachIndexed { index, style ->
-                                    SegmentedButton(
-                                        selected = settings.summaryPromptStyle == style,
-                                        onClick = { onUpdateSettings { it.copy(summaryPromptStyle = style) } },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index = index,
-                                            count = SummaryPromptStyle.entries.size
-                                        ),
-                                        label = { Text(style.label, maxLines = 1) }
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (settings.summaryPromptStyle == SummaryPromptStyle.CUSTOM) {
-                                    "Custom: uses your prompt below. Empty prompt falls back to Bullets."
-                                } else {
-                                    "Bullets: quick event list per chapter. Companion: labeled characters, events, and ending status."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
-                            )
-                        }
-                        if (settings.summaryPromptStyle == SummaryPromptStyle.CUSTOM) {
-                            IslandRow(
-                                title = "Custom Summary Prompt",
-                                summary = {
-                                    Text(
-                                        if (settings.customSummaryPrompt.isNotBlank()) "Configured • Tap to edit"
-                                        else "Not set • Falls back to Bullets"
-                                    )
-                                },
-                                leading = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
-                                onClick = {
-                                    customPromptDraft = settings.customSummaryPrompt
-                                    showCustomPromptSheet = true
-                                }
-                            )
-                        }
-                        IslandRow(
-                            title = "Network Options",
-                            summary = {
-                                Text(
-                                    "${settings.maxRetries} retries • ${settings.timeoutSeconds}s timeout",
-                                    style = MaterialTheme.typography.bodyMedium.tabular()
-                                )
-                            },
-                            leading = { Icon(Icons.Rounded.NetworkCheck, contentDescription = null) },
-                            onClick = {
-                                retriesDraft = settings.maxRetries
-                                timeoutDraft = settings.timeoutSeconds
-                                showNetworkSheet = true
-                            }
-                        )
                     }
+                }
+
+                item(key = "summaries") {
+                    SummariesSettingsIsland(
+                        settings = settings,
+                        onUpdateSettings = onUpdateSettings,
+                        onEditApiKey = {
+                            apiKeyDraft = settings.openRouterApiKey
+                            showApiKeySheet = true
+                        },
+                        onShowOpenRouterHelp = { showOpenRouterHelpDialog = true },
+                        onEditCustomPrompt = {
+                            customPromptDraft = settings.customSummaryPrompt
+                            showCustomPromptSheet = true
+                        },
+                        onEditNetwork = {
+                            retriesDraft = settings.maxRetries
+                            timeoutDraft = settings.timeoutSeconds
+                            showNetworkSheet = true
+                        }
+                    )
                 }
 
                 item(key = "injector_defaults") {
@@ -942,6 +833,12 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showOpenRouterHelpDialog) {
+        OpenRouterHelpDialog(
+            onDismiss = { showOpenRouterHelpDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -991,34 +888,343 @@ private fun PresetChipRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ColorSwatchCircle(
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun SummariesSettingsIsland(
+    settings: AppPreferencesState,
+    onUpdateSettings: ((AppPreferencesState) -> AppPreferencesState) -> Unit,
+    onEditApiKey: () -> Unit,
+    onShowOpenRouterHelp: () -> Unit,
+    onEditCustomPrompt: () -> Unit,
+    onEditNetwork: () -> Unit
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(color)
-            .then(
-                if (selected) {
-                    Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                } else {
-                    Modifier
+    SettingsIsland(
+        title = "Summaries",
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        IslandRow(
+            title = "OpenRouter API Key",
+            summary = {
+                Text(
+                    if (settings.openRouterApiKey.isNotBlank()) "Configured" else "Not set"
+                )
+            },
+            leading = { Icon(Icons.Rounded.Key, contentDescription = null) },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onShowOpenRouterHelp,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = "How OpenRouter API key works"
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null
+                    )
+                }
+            },
+            onClick = onEditApiKey
+        )
+        IslandSwitchRow(
+            title = "Use free models only",
+            summary = {
+                Text(
+                    if (settings.useFreeApisOnly) "Routes through openrouter/free"
+                    else "Allows paid models via openrouter/auto"
+                )
+            },
+            checked = settings.useFreeApisOnly,
+            onCheckedChange = { checked ->
+                onUpdateSettings { it.copy(useFreeApisOnly = checked) }
+            },
+            leading = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) }
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "Summary Style",
+                style = MaterialTheme.typography.labelLarge
+            )
+            SummaryStyleSegmentedPill(
+                selectedStyle = settings.summaryPromptStyle,
+                onSelectStyle = { style ->
+                    onUpdateSettings { it.copy(summaryPromptStyle = style) }
                 }
             )
-            .clickable(onClick = onClick)
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Selected accent",
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val descColor = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    text = "• Bullets: quick event list for each chapter.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = descColor
+                )
+                Text(
+                    text = "• Companion: characters, events, and ending status.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = descColor
+                )
+                Text(
+                    text = "• Premium: Copy Prompt style; likely needs a paid model.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = descColor
+                )
+                Text(
+                    text = "• Custom: your own prompt (empty uses Bullets).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = descColor
+                )
+            }
+        }
+        if (settings.summaryPromptStyle == SummaryPromptStyle.CUSTOM) {
+            IslandRow(
+                title = "Custom Summary Prompt",
+                summary = {
+                    Text(
+                        if (settings.customSummaryPrompt.isNotBlank()) "Configured • Tap to edit"
+                        else "Not set • Falls back to Bullets"
+                    )
+                },
+                leading = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
+                onClick = onEditCustomPrompt
             )
+        }
+        IslandRow(
+            title = "Network Options",
+            summary = {
+                Text(
+                    "${settings.maxRetries} retries • ${settings.timeoutSeconds}s timeout",
+                    style = MaterialTheme.typography.bodyMedium.tabular()
+                )
+            },
+            leading = { Icon(Icons.Rounded.NetworkCheck, contentDescription = null) },
+            onClick = onEditNetwork
+        )
+    }
+}
+
+@Composable
+private fun SummaryStyleSegmentedPill(
+    selectedStyle: SummaryPromptStyle,
+    onSelectStyle: (SummaryPromptStyle) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = MaterialTheme.colorScheme.outline
+    val activeContainer = MaterialTheme.colorScheme.primaryContainer
+    val activeContent = MaterialTheme.colorScheme.onPrimaryContainer
+    val inactiveContent = MaterialTheme.colorScheme.onSurface
+    val styles = SummaryPromptStyle.entries
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(CircleShape)
+            .border(1.dp, borderColor, CircleShape)
+            .selectableGroup()
+    ) {
+        styles.forEachIndexed { index, style ->
+            val selected = style == selectedStyle
+            val weight = when (style) {
+                SummaryPromptStyle.BULLETS -> 1.0f
+                SummaryPromptStyle.COMPANION -> 1.25f
+                SummaryPromptStyle.PREMIUM -> 1.08f
+                SummaryPromptStyle.CUSTOM -> 0.95f
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(weight)
+                    .fillMaxHeight()
+                    .background(if (selected) activeContainer else Color.Transparent)
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelectStyle(style) }
+                    )
+                    .padding(horizontal = 4.dp)
+            ) {
+                Text(
+                    text = style.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) activeContent else inactiveContent,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (index < styles.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(borderColor)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenRouterHelpDialogBody() {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.verticalScroll(rememberScrollState())
+    ) {
+        Text(
+            text = "What it is",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "OpenRouter connects ABCD to AI models for chapter summaries and chapter count checks. ABCD runs on your phone with no backend server, so it uses your own key.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            text = "How to get a free key",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Visit openrouter.ai, create a free account, open Keys, create a new API key, and paste it in ABCD.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            text = "Free vs paid models",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Free usage works with Use free models only enabled. Paid models can be faster or higher quality.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            text = "Skip API keys",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "You can skip API keys completely. Open a book, tap Edit Summary, tap Copy Prompt, paste it into any AI chat, and paste the reply back for formatting, playback sync, and spoiler protection.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+private fun OpenRouterHelpDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("OpenRouter API Key") },
+        text = { OpenRouterHelpDialogBody() },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Got it")
+            }
+        }
+    )
+}
+
+@PreviewLightDark
+@Composable
+private fun OpenRouterHelpDialogPreview() {
+    AbcdTheme(coverAccentColor = Color(0xFFF4D03F)) {
+        Surface(color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 6.dp
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Text(
+                            text = "OpenRouter API Key",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        OpenRouterHelpDialogBody()
+                        Row(
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(onClick = {}) {
+                                Text("Got it")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun SettingsScreenPreview() {
+    AbcdTheme(coverAccentColor = Color(0xFFF4D03F)) {
+        Surface {
+            SettingsScreen(
+                settings = AppPreferencesState(
+                    summaryPromptStyle = SummaryPromptStyle.PREMIUM,
+                    volumeBoostDb = 6
+                ),
+                cacheSizeLabel = "12.4 MB",
+                hasDiagnostics = false,
+                savedBookCount = 3,
+                isBusy = false,
+                currentVersionName = "1.2.0",
+                currentVersionCode = 12,
+                isCheckingUpdate = false,
+                isDownloadingUpdate = false,
+                downloadProgress = 0f,
+                availableUpdate = null,
+                showUpdateSheet = false,
+                onBack = {},
+                onUpdateSettings = {},
+                onExportLibrary = {},
+                onImportLibrary = {},
+                onClearCache = {},
+                onCopyDiagnostics = {},
+                onCheckForUpdates = {},
+                onOpenUpdateSheet = {},
+                onDismissUpdateSheet = {},
+                onDownloadAndInstallUpdate = {},
+                snackbarHost = {}
+            )
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun SummariesSettingsIslandPreview() {
+    AbcdTheme(coverAccentColor = Color(0xFFF4D03F)) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Box(modifier = Modifier.padding(16.dp)) {
+                SummariesSettingsIsland(
+                    settings = AppPreferencesState(
+                        summaryPromptStyle = SummaryPromptStyle.PREMIUM
+                    ),
+                    onUpdateSettings = {},
+                    onEditApiKey = {},
+                    onShowOpenRouterHelp = {},
+                    onEditCustomPrompt = {},
+                    onEditNetwork = {}
+                )
+            }
         }
     }
 }

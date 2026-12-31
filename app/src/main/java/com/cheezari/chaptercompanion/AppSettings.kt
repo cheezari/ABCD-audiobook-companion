@@ -46,6 +46,7 @@ const val OPENROUTER_SUMMARY_TEMPERATURE = 0.3
 enum class SummaryPromptStyle(val label: String) {
     BULLETS("Bullets"),
     COMPANION("Companion"),
+    PREMIUM("Premium"),
     CUSTOM("Custom")
 }
 
@@ -106,6 +107,10 @@ fun buildOpenRouterSummaryPrompts(
         SummaryPromptStyle.COMPANION -> SummaryPromptMessages(
             systemPrompt = COMPANION_SYSTEM_PROMPT,
             userPrompt = """Create spoiler-safe catch-up cards for "$title"$authorClause."""
+        )
+        SummaryPromptStyle.PREMIUM -> SummaryPromptMessages(
+            systemPrompt = "You write spoiler-safe audiobook chapter summaries. Follow every content and formatting rule in the user prompt strictly.",
+            userPrompt = buildExternalAiSummaryPrompt(title = title, author = author)
         )
         SummaryPromptStyle.CUSTOM -> {
             val trimmed = customPrompt.trim()
