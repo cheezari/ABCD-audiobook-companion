@@ -8,7 +8,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
 - **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, relink flow, and flag-based Chapter Injector review.
-- **Status:** `v1.2.0-beta.2` was tested on Pixel 8 Pro on `feat/phase-1-core-player`. `B12` (`40567d8`) and `B13` (`f88c7b3`) are implemented; `B14`–`B17` remain before `v1.2.0-beta.3`.
+- **Status:** `v1.2.0-beta.2` was tested on Pixel 8 Pro on `feat/phase-1-core-player`. `B12` (`40567d8`), `B13` (`f88c7b3`), `B14` (`a9fdbfd`), `B15` (`489a6a9`), `B16` (`507b6eb`), and `B17` (`877a758`) are implemented, ready for `v1.2.0-beta.3`.
 - **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
 
 ## Next
@@ -34,7 +34,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
   - Blend the background gradient smoothly between the vertically snapping Player and Summaries pages so no hard line shows. Stop top chrome (such as the back button) from sliding awkwardly across pages.
   - Remove the Player back button. Swipe down from the Player to return to Library.
   - Replace the single notched progress bar with individual rounded-corner bars for each chapter. Make the active chapter bar slightly larger with stronger color. Keep scrub feedback and animate chapter prominence smoothly when seeking across chapters.
-- **Done when:** Times, `%` toggle, gradient blend, swipe-down exit, and animated chapter bars work on Pixel 8 Pro and Compose previews match Light and Dark modes.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`a9fdbfd`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B15 — Summaries completion gating, link offset, and menu cleanup
 
@@ -48,7 +48,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
   - Show `"Swipe down for player"` in the Summaries top bar.
   - Remove **Play** and **Edit/paste chapter summaries** from the Summaries three-dot menu. Keep **Open in chapter injector** (preloading fixed in `B12`).
   - Format the chapter dropdown label as `"Chapter X"` instead of `"Ch."` or bookmark.
-- **Done when:** Completion-only unlocking, mismatch auto-unlink, `+/-` offset linking, chain icon, and menu cleanup work cleanly with unit tests for offset and unlock logic.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`489a6a9`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B16 — Edit Book Details live color preview, intensity slider, and cover options
 
@@ -59,7 +59,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
   - Replace **Remove** cover art with a reset option that restores the original cover embedded in the audiobook file.
   - Show multiple Open Library cover choices when possible; keep single-cover fetch if multiple choices are not feasible.
   - Add **Paste image from clipboard** next to **Pick image**.
-- **Done when:** Live swatch preview, intensity slider, cover reset, clipboard paste, and Open Library options (if feasible) work in `EditBookDetailsSheet` on Pixel 8 Pro.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`507b6eb`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B17 — Settings unified theme, OpenRouter guide, Premium prompt, and boost haptics
 
@@ -71,7 +71,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
   - Add a **Premium** option under **Summary styles** that uses the same prompt as external **Copy Prompt**. Note in its description that it likely needs a paid model because of token cost.
   - Format summary style descriptions as bulleted single-line points.
   - Add haptics when adjusting volume boost.
-- **Done when:** Settings sections, unified cover-accent fallback, OpenRouter help dialog, **Premium** style, bulleted descriptors, and boost haptics work on Pixel 8 Pro with unit tests for the new prompt style.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`877a758`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B9 — Unified Playback and Summaries pager with expanded Library groups
 

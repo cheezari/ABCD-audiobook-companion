@@ -33,7 +33,7 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 ### Implemented (Available Now)
 
 - **Spoiler-safe chapter summaries:** Swipe through chapter recaps that stay locked past your current bookmark until you unlock them.
-- **AI and manual recaps:** Generate summaries with OpenRouter (`Bullets`, `Companion`, or `Custom`), or copy a prompt, paste, and undo in the full-screen editor.
+- **AI and manual recaps:** Generate summaries with OpenRouter (`Bullets`, `Companion`, `Premium`, or `Custom`), or copy a prompt, paste, and undo in the full-screen editor.
 - **Listening speed calculator:** Set a global or per-book speed (`1.0×`–`2.5×`) to see real book and chapter lengths.
 - **Lossless chapter injector:** Find silence pauses and add missing chapters to `.mp3` and `.m4b` files without re-encoding or storing your audio.
 - **Clean Material 3 library:** Search by title or author, swipe to mark books Read or remove them, and enjoy cover-tinted themes.
@@ -42,10 +42,11 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 ### In Progress (In Testing — Phase 1)
 
 - Built-in local audiobook player (`MP3`, `M4B`, `M4A`, `OGG`, `OPUS`) with lock-screen and Bluetooth controls.
-- Unified vertical swipe between Playback and spoiler-safe Summaries, with automatic unlocking and a per-book unlink toggle.
-- Cover color glow, chapter notches on the progress bar, `Chapter X of Y` pill, percentage/`1×` timings toggle, chapter/book time toggle, and haptics/animations.
+- Unified vertical swipe between Playback and spoiler-safe Summaries, with completion-only unlocking, chapter-count mismatch auto-unlink, and a `+/-` chapter link offset sheet.
+- Segmented rounded-corner chapter bars with animated active-chapter prominence, chapter times above and book times below, `%` toggle for Chapter/Book unadjusted times, blended Player-to-Summaries gradient, and swipe-down exit.
 - Grouped Library (**Books**, **Summaries**, and **Read**) with filter/sort controls, smooth navigation and button animations, and a hero card that stays on your last played book until you press Play.
-- Custom cover art picking (gallery or Open Library) and per-book accent color overrides (Auto, cover swatches, and 14 presets).
+- Custom cover art picking (gallery, clipboard paste, reset to embedded cover, or multiple Open Library choices) with live accent preview, color and glow intensity slider, and unified current-book cover theming (Dynamic Color / Terracotta fallback).
+- Separate **Listening** and **Summaries** Settings sections with the **Premium** summary style, volume boost haptics, and an OpenRouter setup guide dialog.
 - Chapter Injector opens from the Player with the active audio staged, edits existing chapters beside silence suggestions, and adds metadata editing, AI chapter count estimate, and `1×`–`2×` preview speed.
 - Easy file relinking when an audiobook moves, without losing your summaries.
 

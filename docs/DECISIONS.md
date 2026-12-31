@@ -2,6 +2,18 @@
 
 Newest decisions appear first. If a reason is not recorded in git history, tags, or specs, it is marked for the owner to confirm.
 
+## 2026-12-31 — Unified cover-accent app theme and Premium summary style
+
+- **Decision:** Drive all app accents from the current book's cover color (falling back to Android Dynamic Color, then Terracotta), remove manual accent toggles from Settings, and add `SummaryPromptStyle.PREMIUM` using the external Copy Prompt verbatim.
+- **Reason:** Keeps the whole app visually cohesive without extra Appearance toggles, and lets paid OpenRouter users get the same recap quality as manual Copy Prompt.
+- **What we rejected:** Separate manual accent presets in Settings and maintaining two diverging long-form prompts.
+
+## 2026-12-31 — Room `v3`/`v4` per-book summary offset and accent intensity
+
+- **Decision:** Add `summaryChapterOffset` via `MIGRATION_2_3` and `accentIntensity` (`0.0`–`2.0`, default `1.0`) via `MIGRATION_3_4` on `books`, round-trip both in JSON backups, and allow `highestUnlockedChapter = 0` for completion-only summary unlocking.
+- **Reason:** Keeps per-book intro/prologue alignment and cover glow tuning across restarts and backups, and stops mid-chapter spoilers at book start.
+- **What we rejected:** In-memory offsets lost on restart, global-only glow intensity, and unlocking Chapter 1 before it finishes.
+
 ## 2026-12-30 — Room `v2` per-book accent override and `1024px` cover downsampling
 
 - **Decision:** Add a nullable `customAccentColor` column on `books` via `MIGRATION_1_2`, round-trip it in JSON library backups, and downsample picked cover images to `1024px` max before saving as JPEG.
