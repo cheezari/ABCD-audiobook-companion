@@ -58,10 +58,11 @@ data class SavedBookRecord(
     val isRead: Boolean = false,
     val audioState: String = AUDIO_STATE_SUMMARY_ONLY,
     val currentPositionMs: Long = 0L,
-    val highestUnlockedChapter: Int = lastListenedChapter,
+    val highestUnlockedChapter: Int = 0,
     val syncSummariesWithPlayback: Boolean = true,
     val audioFileUri: String? = null,
-    val customAccentColor: Int? = null
+    val customAccentColor: Int? = null,
+    val summaryChapterOffset: Int = 0
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         // product: exclude audioFileUri because SAF URIs are device-specific and not portable across backups
@@ -77,8 +78,9 @@ data class SavedBookRecord(
         put("isRead", isRead)
         put("audioState", normalizeAudioState(audioState))
         put("currentPositionMs", currentPositionMs.coerceAtLeast(0L))
-        put("highestUnlockedChapter", highestUnlockedChapter.coerceAtLeast(1))
+        put("highestUnlockedChapter", highestUnlockedChapter.coerceAtLeast(0))
         put("syncSummariesWithPlayback", syncSummariesWithPlayback)
+        put("summaryChapterOffset", clampSummaryChapterOffset(summaryChapterOffset))
         if (customAccentColor != null) {
             put("customAccentColor", customAccentColor)
         }
@@ -152,7 +154,7 @@ data class SavedBookRecord(
             val parsedHighestUnlockedChapter = if (
                 obj.has("highestUnlockedChapter") && !obj.isNull("highestUnlockedChapter")
             ) {
-                obj.optInt("highestUnlockedChapter", parsedLastListenedChapter).coerceAtLeast(1)
+                obj.optInt("highestUnlockedChapter", 0).coerceAtLeast(0)
             } else {
                 parsedLastListenedChapter
             }
@@ -191,7 +193,8 @@ data class SavedBookRecord(
                     obj.optInt("customAccentColor")
                 } else {
                     null
-                }
+                },
+                summaryChapterOffset = clampSummaryChapterOffset(obj.optInt("summaryChapterOffset", 0))
             )
         }
     }

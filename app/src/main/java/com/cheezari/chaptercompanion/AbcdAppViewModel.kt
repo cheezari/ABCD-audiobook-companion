@@ -214,10 +214,10 @@ fun resolveRelinkPermissionResult(persistableGranted: Boolean): String? {
 }
 
 internal fun applyBookBookmarkUpdate(book: SavedBookRecord, chapter: Int): SavedBookRecord {
-    val safeChapter = chapter.coerceAtLeast(1)
+    val safeChapter = chapter.coerceAtLeast(0)
     return when {
         book.audioState != AUDIO_STATE_PLAYABLE -> book.copy(
-            lastListenedChapter = safeChapter,
+            lastListenedChapter = safeChapter.coerceAtLeast(1),
             highestUnlockedChapter = safeChapter
         )
         !book.syncSummariesWithPlayback -> book.copy(
@@ -225,7 +225,7 @@ internal fun applyBookBookmarkUpdate(book: SavedBookRecord, chapter: Int): Saved
         )
         else -> book.copy(
             highestUnlockedChapter = maxOf(
-                book.highestUnlockedChapter.coerceAtLeast(1),
+                book.highestUnlockedChapter.coerceAtLeast(0),
                 safeChapter
             )
         )
@@ -237,12 +237,16 @@ internal fun applySyncSummariesToggle(book: SavedBookRecord, enabled: Boolean): 
     return book.copy(syncSummariesWithPlayback = enabled)
 }
 
+internal fun applySummaryChapterOffset(book: SavedBookRecord, offset: Int): SavedBookRecord {
+    return book.copy(summaryChapterOffset = clampSummaryChapterOffset(offset))
+}
+
 internal fun applyMatchSummaryToPlayback(book: SavedBookRecord): SavedBookRecord {
-    val playbackChapter = book.lastListenedChapter.coerceAtLeast(1)
+    val target = computeCompletedSummaryChapter(book.lastListenedChapter, book.summaryChapterOffset)
     return book.copy(
         highestUnlockedChapter = maxOf(
-            book.highestUnlockedChapter.coerceAtLeast(1),
-            playbackChapter
+            book.highestUnlockedChapter.coerceAtLeast(0),
+            target
         )
     )
 }
@@ -250,7 +254,8 @@ internal fun applyMatchSummaryToPlayback(book: SavedBookRecord): SavedBookRecord
 internal fun shouldShowMatchPlaybackPrompt(book: SavedBookRecord): Boolean {
     return book.audioState == AUDIO_STATE_PLAYABLE &&
         book.syncSummariesWithPlayback &&
-        book.lastListenedChapter.coerceAtLeast(1) > book.highestUnlockedChapter.coerceAtLeast(1)
+        computeCompletedSummaryChapter(book.lastListenedChapter, book.summaryChapterOffset) >
+        book.highestUnlockedChapter.coerceAtLeast(0)
 }
 
 internal sealed interface PostExportAttachDecision {
@@ -306,6 +311,7 @@ internal fun mergeEditOntoFreshPlaybackColumns(
         lastListenedChapter = freshFromDb.lastListenedChapter,
         highestUnlockedChapter = freshFromDb.highestUnlockedChapter,
         syncSummariesWithPlayback = freshFromDb.syncSummariesWithPlayback,
+        summaryChapterOffset = freshFromDb.summaryChapterOffset,
         audioState = freshFromDb.audioState,
         audioFileUri = freshFromDb.audioFileUri
     )
@@ -889,11 +895,21 @@ class AbcdAppViewModel(
                             chapters = if (meta.chapters.isNotEmpty()) meta.chapters else existing.chapters
                         )
                     }
+                    val unlinked = if (meta.chapters.isNotEmpty()) {
+                        val currentBook = _uiState.value.savedBooks.firstOrNull { it.id == targetId }
+                        maybeAutoUnlinkMismatchedSummaries(
+                            bookId = targetId,
+                            chapters = meta.chapters,
+                            summaryText = currentBook?.savedSummaryText.orEmpty()
+                        )
+                    } else {
+                        false
+                    }
                     emitSnackbar(
-                        if (meta.chapters.isNotEmpty()) {
-                            "Updated metadata (${meta.chapters.size} chapters)."
-                        } else {
-                            "Updated audio duration. No embedded chapters found."
+                        when {
+                            unlinked -> "Updated metadata (${meta.chapters.size} chapters). Summaries unlinked because counts differ."
+                            meta.chapters.isNotEmpty() -> "Updated metadata (${meta.chapters.size} chapters)."
+                            else -> "Updated audio duration. No embedded chapters found."
                         }
                     )
                 } else {
@@ -1100,7 +1116,18 @@ class AbcdAppViewModel(
                     )
                 }
                 updateBook(bookId) { it.copy(savedSummaryText = generated) }
-                emitSnackbar("Summary saved to Library.")
+                val unlinked = maybeAutoUnlinkMismatchedSummaries(
+                    bookId = bookId,
+                    chapters = target.chapters,
+                    summaryText = generated
+                )
+                emitSnackbar(
+                    if (unlinked) {
+                        "Summary saved. Unlinked because chapter counts differ."
+                    } else {
+                        "Summary saved to Library."
+                    }
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -1115,6 +1142,10 @@ class AbcdAppViewModel(
 
     fun updateBookSummary(bookId: String, summary: String) {
         updateBook(bookId) { it.copy(savedSummaryText = summary) }
+        val currentBook = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
+        if (currentBook != null && maybeAutoUnlinkMismatchedSummaries(bookId, currentBook.chapters, summary)) {
+            emitSnackbar("Summaries unlinked because chapter counts differ.")
+        }
     }
 
     fun updateBookBookmark(bookId: String, chapter: Int) {
@@ -1186,6 +1217,59 @@ class AbcdAppViewModel(
                 )
             }
         }
+    }
+
+    fun setSummaryChapterOffset(bookId: String, offset: Int) {
+        var updatedRecord: SavedBookRecord? = null
+        val clamped = clampSummaryChapterOffset(offset)
+        _uiState.update { state ->
+            updatedRecord = null
+            val existing = state.savedBooks.firstOrNull { it.id == bookId } ?: return@update state
+            val updated = applySummaryChapterOffset(existing, clamped)
+                .copy(updatedAtMillis = System.currentTimeMillis())
+            updatedRecord = updated
+            val sorted = (listOf(updated) + state.savedBooks.filterNot { it.id == bookId })
+                .sortedByDescending { it.updatedAtMillis }
+            state.copy(savedBooks = sorted)
+        }
+        val toPersist = updatedRecord ?: return
+        if (toPersist.audioState == AUDIO_STATE_PLAYABLE) {
+            playbackController.updateSummarySyncState(
+                bookId = bookId,
+                summaryChapterOffset = clamped
+            )
+        }
+        viewModelScope.launch {
+            initializationDone.await()
+            bookMutationMutex.withLock {
+                // guard: update only offset column so playback position written by PlaybackService is preserved
+                repository.updateSummaryChapterOffset(
+                    bookId = bookId,
+                    summaryChapterOffset = clamped,
+                    updatedAtMillis = toPersist.updatedAtMillis
+                )
+            }
+        }
+    }
+
+    private fun maybeAutoUnlinkMismatchedSummaries(
+        bookId: String,
+        chapters: List<FinalChapter>,
+        summaryText: String
+    ): Boolean {
+        val currentBook = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return false
+        if (
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = chapters.size,
+                summaryText = summaryText,
+                syncSummariesWithPlayback = currentBook.syncSummariesWithPlayback,
+                summaryChapterOffset = currentBook.summaryChapterOffset
+            )
+        ) {
+            setSyncSummariesWithPlayback(bookId, enabled = false)
+            return true
+        }
+        return false
     }
 
     fun matchSummaryBookmarkToPlayback(bookId: String) {
@@ -1523,6 +1607,14 @@ class AbcdAppViewModel(
                     attached = true
                 }
                 if (attached) {
+                    val currentBook = _uiState.value.savedBooks.firstOrNull { it.id == request.bookId }
+                    if (currentBook != null) {
+                        maybeAutoUnlinkMismatchedSummaries(
+                            bookId = request.bookId,
+                            chapters = currentBook.chapters,
+                            summaryText = currentBook.savedSummaryText
+                        )
+                    }
                     val playbackSnapshot = playbackController.state.value
                     if (playbackSnapshot.activeBookId == request.bookId ||
                         playbackSnapshot.missingAudioBookId == request.bookId
@@ -1561,6 +1653,10 @@ class AbcdAppViewModel(
         viewModelScope.launch {
             initializationDone.await()
             if (targetBookId != null && _uiState.value.savedBooks.any { it.id == targetBookId }) {
+                val targetSummaryText = _uiState.value.savedBooks
+                    .firstOrNull { it.id == targetBookId }
+                    ?.savedSummaryText
+                    .orEmpty()
                 updateBook(targetBookId) { existing ->
                     existing.copy(
                         chapters = chapters,
@@ -1568,7 +1664,18 @@ class AbcdAppViewModel(
                         exportHistory = listOf(exportRec) + existing.exportHistory
                     )
                 }
-                emitSnackbar("Saved ${chapters.size} chapters to Library.")
+                val unlinked = maybeAutoUnlinkMismatchedSummaries(
+                    bookId = targetBookId,
+                    chapters = chapters,
+                    summaryText = targetSummaryText
+                )
+                emitSnackbar(
+                    if (unlinked) {
+                        "Saved ${chapters.size} chapters. Summaries unlinked because counts differ."
+                    } else {
+                        "Saved ${chapters.size} chapters to Library."
+                    }
+                )
                 clearInjectorAndNavigate(resolveInjectorExitScreen(targetBookId, _uiState.value.savedBooks))
             } else {
                 val newId = UUID.randomUUID().toString()

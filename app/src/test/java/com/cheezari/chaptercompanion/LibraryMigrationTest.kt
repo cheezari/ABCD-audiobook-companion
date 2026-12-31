@@ -58,6 +58,7 @@ class LibraryMigrationTest {
         assertEquals("Chapter 1: Arrakis\n• Paul leaves Caladan.", books[0].savedSummaryText)
         assertEquals(4, books[0].lastListenedChapter)
         assertEquals(4, books[0].highestUnlockedChapter)
+        assertEquals(0, books[0].summaryChapterOffset)
         assertEquals("SUMMARY_ONLY", books[0].audioState)
         assertEquals(0L, books[0].currentPositionMs)
         assertTrue(books[0].syncSummariesWithPlayback)
@@ -123,8 +124,9 @@ class LibraryMigrationTest {
             isRead = false,
             audioState = "PLAYABLE",
             currentPositionMs = 456789L,
-            highestUnlockedChapter = 5,
-            syncSummariesWithPlayback = false
+            highestUnlockedChapter = 0,
+            syncSummariesWithPlayback = false,
+            summaryChapterOffset = -2
         )
 
         val bookEntity = record.toBookEntity()
@@ -134,8 +136,9 @@ class LibraryMigrationTest {
         assertEquals("Chapter 1: Prologue\n• Pilgrims gather.", bookEntity.savedSummaryText)
         assertEquals("PLAYABLE", bookEntity.audioState)
         assertEquals(456789L, bookEntity.currentPositionMs)
-        assertEquals(5, bookEntity.highestUnlockedChapter)
+        assertEquals(0, bookEntity.highestUnlockedChapter)
         assertFalse(bookEntity.syncSummariesWithPlayback)
+        assertEquals(-2, bookEntity.summaryChapterOffset)
         assertEquals(2, chapterEntities.size)
         assertEquals(300500L, chapterEntities[0].endMs)
         assertNull(chapterEntities[1].endMs)
@@ -163,6 +166,7 @@ class LibraryMigrationTest {
         assertEquals(record.currentPositionMs, restored.currentPositionMs)
         assertEquals(record.highestUnlockedChapter, restored.highestUnlockedChapter)
         assertEquals(record.syncSummariesWithPlayback, restored.syncSummariesWithPlayback)
+        assertEquals(record.summaryChapterOffset, restored.summaryChapterOffset)
     }
 
     @Test
@@ -176,15 +180,17 @@ class LibraryMigrationTest {
             updatedAtMillis = 7777L,
             audioState = "PLAYABLE",
             currentPositionMs = 123456L,
-            highestUnlockedChapter = 6,
-            syncSummariesWithPlayback = false
+            highestUnlockedChapter = 0,
+            syncSummariesWithPlayback = false,
+            summaryChapterOffset = -3
         )
 
         val json = portable.toJson()
         assertEquals("PLAYABLE", json.getString("audioState"))
         assertEquals(123456L, json.getLong("currentPositionMs"))
-        assertEquals(6, json.getInt("highestUnlockedChapter"))
+        assertEquals(0, json.getInt("highestUnlockedChapter"))
         assertFalse(json.getBoolean("syncSummariesWithPlayback"))
+        assertEquals(-3, json.getInt("summaryChapterOffset"))
         assertFalse(json.has("bookFiles"))
         assertFalse(json.has("openRouterApiKey"))
         assertFalse(json.has("hardcoverToken"))
@@ -192,8 +198,9 @@ class LibraryMigrationTest {
         val roundTripped = SavedBookRecord.fromJson(json)
         assertEquals("PLAYABLE", roundTripped.audioState)
         assertEquals(123456L, roundTripped.currentPositionMs)
-        assertEquals(6, roundTripped.highestUnlockedChapter)
+        assertEquals(0, roundTripped.highestUnlockedChapter)
         assertFalse(roundTripped.syncSummariesWithPlayback)
+        assertEquals(-3, roundTripped.summaryChapterOffset)
 
         val legacyV1 = JSONObject().apply {
             put("id", "v1-id")

@@ -222,7 +222,7 @@ class LibraryRepository(
             bookId = bookId,
             currentPositionMs = currentPositionMs.coerceAtLeast(0L),
             lastListenedChapter = lastListenedChapter.coerceAtLeast(1),
-            highestUnlockedChapter = highestUnlockedChapter.coerceAtLeast(1),
+            highestUnlockedChapter = highestUnlockedChapter.coerceAtLeast(0),
             updatedAtMillis = updatedAtMillis
         )
     }
@@ -239,13 +239,25 @@ class LibraryRepository(
         )
     }
 
+    suspend fun updateSummaryChapterOffset(
+        bookId: String,
+        summaryChapterOffset: Int,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        dao.updateSummaryChapterOffset(
+            bookId = bookId,
+            summaryChapterOffset = clampSummaryChapterOffset(summaryChapterOffset),
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
     suspend fun updateSummaryBookmarkState(
         bookId: String,
         highestUnlockedChapter: Int,
         lastListenedChapter: Int? = null,
         updatedAtMillis: Long
     ) = withContext(Dispatchers.IO) {
-        val safeHighest = highestUnlockedChapter.coerceAtLeast(1)
+        val safeHighest = highestUnlockedChapter.coerceAtLeast(0)
         if (lastListenedChapter != null) {
             dao.updateSummaryBookmarkAndLastListened(
                 bookId = bookId,

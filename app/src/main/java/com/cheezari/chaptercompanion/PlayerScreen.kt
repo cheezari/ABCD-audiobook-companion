@@ -150,7 +150,7 @@ internal fun resolvePlayerChapterLabel(
     highestUnlockedChapter: Int
 ): String {
     val safeChapter = chapterNumber.coerceAtLeast(1)
-    val safeHighest = highestUnlockedChapter.coerceAtLeast(1)
+    val safeHighest = highestUnlockedChapter.coerceAtLeast(0)
     // product: never show chapter titles past highestUnlockedChapter to prevent spoilers
     if (safeChapter > safeHighest) {
         return "Chapter $safeChapter"
@@ -884,7 +884,7 @@ internal fun PlayerScreenContent(
         chapterNumber = currentChapter,
         totalChapters = book.chapters.size
     )
-    val isCurrentChapterLocked = currentChapter > book.highestUnlockedChapter.coerceAtLeast(1)
+    val isCurrentChapterLocked = currentChapter > book.highestUnlockedChapter.coerceAtLeast(0)
     val bookHistory = remember(listeningHistory, book.id) {
         listeningHistory.filter { it.bookId == book.id }
     }
@@ -1540,7 +1540,7 @@ internal fun PlayerScreenContent(
                                 key = { index, chapter -> "${index}_${chapter.startSeconds}" }
                             ) { index, chapter ->
                                 val chapterNumber = index + 1
-                                val isUnlocked = chapterNumber <= book.highestUnlockedChapter.coerceAtLeast(1)
+                                val isUnlocked = chapterNumber <= book.highestUnlockedChapter.coerceAtLeast(0)
                                 val isCurrent = chapterNumber == currentChapter
                                 val label = resolvePlayerChapterLabel(
                                     chapters = book.chapters,
@@ -1803,6 +1803,7 @@ fun UnifiedPlayerSummariesScreen(
     onToggleShowUnadjustedTime: () -> Unit,
     onLinkAudioFile: (bookId: String) -> Unit,
     onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
+    onSummaryOffsetChanged: (bookId: String, offset: Int) -> Unit,
     onMatchSummaryToPlayback: (bookId: String) -> Unit,
     onGenerateSummary: (bookId: String) -> Unit,
     onSummaryChanged: (bookId: String, summary: String) -> Unit,
@@ -2047,8 +2048,10 @@ fun UnifiedPlayerSummariesScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                text = "Player",
-                                                style = MaterialTheme.typography.labelLarge
+                                                text = "Swipe down for player",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -2130,11 +2133,9 @@ fun UnifiedPlayerSummariesScreen(
                             matchCoverAccent = matchCoverAccent,
                             isBusy = isBusy,
                             onBack = onBack,
-                            onPlay = {
-                                scope.launch { pagerState.animateScrollToPage(0) }
-                            },
                             onLinkAudioFile = onLinkAudioFile,
                             onSyncSummariesChanged = onSyncSummariesChanged,
+                            onSummaryOffsetChanged = onSummaryOffsetChanged,
                             onMatchSummaryToPlayback = onMatchSummaryToPlayback,
                             onGenerateSummary = onGenerateSummary,
                             onSummaryChanged = onSummaryChanged,

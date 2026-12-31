@@ -39,7 +39,8 @@ data class BookEntity(
     val listeningSpeedOverride: Float?,
     val isRead: Boolean,
     val updatedAtMillis: Long,
-    val customAccentColor: Int? = null
+    val customAccentColor: Int? = null,
+    val summaryChapterOffset: Int = 0
 )
 
 @Entity(
@@ -194,7 +195,7 @@ fun SavedBookRecord.toBookEntity(): BookEntity {
         coverFilePath = coverFilePath,
         audioState = safeAudioState,
         lastListenedChapter = lastListenedChapter.coerceAtLeast(1),
-        highestUnlockedChapter = highestUnlockedChapter.coerceAtLeast(1),
+        highestUnlockedChapter = highestUnlockedChapter.coerceAtLeast(0),
         currentPositionMs = currentPositionMs.coerceAtLeast(0L),
         syncSummariesWithPlayback = syncSummariesWithPlayback,
         savedSummaryText = savedSummaryText,
@@ -204,7 +205,8 @@ fun SavedBookRecord.toBookEntity(): BookEntity {
             ?.let { snapListeningSpeed(it) },
         isRead = isRead,
         updatedAtMillis = updatedAtMillis,
-        customAccentColor = customAccentColor
+        customAccentColor = customAccentColor,
+        summaryChapterOffset = clampSummaryChapterOffset(summaryChapterOffset)
     )
 }
 
@@ -288,10 +290,11 @@ fun toSavedBookRecord(
         isRead = book.isRead,
         audioState = safeAudioState,
         currentPositionMs = book.currentPositionMs.coerceAtLeast(0L),
-        highestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1),
+        highestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(0),
         syncSummariesWithPlayback = book.syncSummariesWithPlayback,
         audioFileUri = files.minByOrNull { it.orderIndex }?.uri,
-        customAccentColor = book.customAccentColor
+        customAccentColor = book.customAccentColor,
+        summaryChapterOffset = clampSummaryChapterOffset(book.summaryChapterOffset)
     )
 }
 
@@ -430,6 +433,20 @@ interface LibraryDao {
         updatedAtMillis: Long
     )
 
+    @Query(
+        """
+        UPDATE books
+        SET summaryChapterOffset = :summaryChapterOffset,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :bookId
+        """
+    )
+    suspend fun updateSummaryChapterOffset(
+        bookId: String,
+        summaryChapterOffset: Int,
+        updatedAtMillis: Long
+    )
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: String)
 
@@ -448,7 +465,7 @@ interface LibraryDao {
         PendingSyncEntity::class,
         ExportRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AbcdDatabase : RoomDatabase() {
@@ -464,6 +481,13 @@ abstract class AbcdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // compat: preserve existing v2 libraries when adding per-book summary chapter offset
+                db.execSQL("ALTER TABLE books ADD COLUMN summaryChapterOffset INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: AbcdDatabase? = null
 
@@ -474,7 +498,7 @@ abstract class AbcdDatabase : RoomDatabase() {
                     AbcdDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

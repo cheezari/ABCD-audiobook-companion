@@ -63,11 +63,13 @@ internal const val EXTRA_ERROR_MESSAGE = "error_message"
 internal const val EXTRA_MISSING_AUDIO_BOOK_ID = "missing_audio_book_id"
 internal const val EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK = "sync_summaries_with_playback"
 internal const val EXTRA_HIGHEST_UNLOCKED_CHAPTER = "highest_unlocked_chapter"
+internal const val EXTRA_SUMMARY_CHAPTER_OFFSET = "summary_chapter_offset"
 
 private data class PendingSummarySyncUpdate(
     val bookId: String,
     val syncSummariesWithPlayback: Boolean?,
-    val highestUnlockedChapter: Int?
+    val highestUnlockedChapter: Int?,
+    val summaryChapterOffset: Int?
 )
 
 private const val MAX_NOTIFICATION_ART_BYTES = 512 * 1024
@@ -94,8 +96,9 @@ class PlaybackService : MediaLibraryService() {
     private var activeBookId: String? = null
     private var activeChapters: List<FinalChapter> = emptyList()
     private var activeLastListenedChapter: Int = 1
-    private var activeHighestUnlockedChapter: Int = 1
+    private var activeHighestUnlockedChapter: Int = 0
     private var activeSyncSummariesWithPlayback: Boolean = true
+    private var activeSummaryChapterOffset: Int = 0
     private var hasLoadedAudio: Boolean = false
     private var lastErrorMessage: String? = null
     private var missingAudioBookId: String? = null
@@ -158,6 +161,29 @@ class PlaybackService : MediaLibraryService() {
                 startChapterWatcher()
             } else {
                 stopChapterWatcher()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_ENDED || !hasLoadedAudio) return
+            val bookId = activeBookId ?: return
+            val nextUnlocked = computeSyncedUnlockOnBookCompletion(
+                currentHighestUnlocked = activeHighestUnlockedChapter,
+                totalAudioChapters = activeChapters.size,
+                syncEnabled = activeSyncSummariesWithPlayback,
+                summaryChapterOffset = activeSummaryChapterOffset
+            )
+            if (nextUnlocked > activeHighestUnlockedChapter) {
+                activeHighestUnlockedChapter = nextUnlocked
+                val nowMs = System.currentTimeMillis()
+                enqueueWrite { repo ->
+                    repo.updateSummaryBookmarkState(
+                        bookId = bookId,
+                        highestUnlockedChapter = nextUnlocked,
+                        lastListenedChapter = null,
+                        updatedAtMillis = nowMs
+                    )
+                }
             }
         }
 
@@ -306,20 +332,27 @@ class PlaybackService : MediaLibraryService() {
                         null
                     }
                     val highestUpdate = if (args.containsKey(EXTRA_HIGHEST_UNLOCKED_CHAPTER)) {
-                        args.getInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER).coerceAtLeast(1)
+                        args.getInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER).coerceAtLeast(0)
+                    } else {
+                        null
+                    }
+                    val offsetUpdate = if (args.containsKey(EXTRA_SUMMARY_CHAPTER_OFFSET)) {
+                        clampSummaryChapterOffset(args.getInt(EXTRA_SUMMARY_CHAPTER_OFFSET))
                     } else {
                         null
                     }
                     if (activeBookId == bookId) {
                         syncUpdate?.let { activeSyncSummariesWithPlayback = it }
                         highestUpdate?.let { activeHighestUnlockedChapter = it }
+                        offsetUpdate?.let { activeSummaryChapterOffset = it }
                     }
                     if (loadingBookId == bookId) {
                         val current = pendingSummarySyncUpdate?.takeIf { it.bookId == bookId }
                         pendingSummarySyncUpdate = PendingSummarySyncUpdate(
                             bookId = bookId,
                             syncSummariesWithPlayback = syncUpdate ?: current?.syncSummariesWithPlayback,
-                            highestUnlockedChapter = highestUpdate ?: current?.highestUnlockedChapter
+                            highestUnlockedChapter = highestUpdate ?: current?.highestUnlockedChapter,
+                            summaryChapterOffset = offsetUpdate ?: current?.summaryChapterOffset
                         )
                     }
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -523,8 +556,9 @@ class PlaybackService : MediaLibraryService() {
                     activeBookId = book.id
                     activeChapters = book.chapters
                     activeLastListenedChapter = book.lastListenedChapter.coerceAtLeast(1)
-                    activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
+                    activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(0)
                     activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
+                    activeSummaryChapterOffset = clampSummaryChapterOffset(book.summaryChapterOffset)
                     handleMissingAudio(book.id, startPositionMs, ListeningTriggerSource.UI)
                     return@launch
                 }
@@ -541,14 +575,18 @@ class PlaybackService : MediaLibraryService() {
                 activeChapters = book.chapters
                 activeLastListenedChapter = resolveChapterIndexForPosition(book.chapters, startPositionMs)
                 // product: preserve saved highestUnlockedChapter on load so re-enabling sync requires Match Chapter N
-                activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(1)
+                activeHighestUnlockedChapter = book.highestUnlockedChapter.coerceAtLeast(0)
                 activeSyncSummariesWithPlayback = book.syncSummariesWithPlayback
+                activeSummaryChapterOffset = clampSummaryChapterOffset(book.summaryChapterOffset)
                 val pendingSync = pendingSummarySyncUpdate?.takeIf { it.bookId == book.id }
                 pendingSummarySyncUpdate = null
                 if (pendingSync != null) {
                     pendingSync.syncSummariesWithPlayback?.let { activeSyncSummariesWithPlayback = it }
                     pendingSync.highestUnlockedChapter?.let {
-                        activeHighestUnlockedChapter = it.coerceAtLeast(1)
+                        activeHighestUnlockedChapter = it.coerceAtLeast(0)
+                    }
+                    pendingSync.summaryChapterOffset?.let {
+                        activeSummaryChapterOffset = clampSummaryChapterOffset(it)
                     }
                 }
                 // order: clear pausedAtMs before prepare/play so fresh loads never trigger auto-rewind
@@ -716,7 +754,8 @@ class PlaybackService : MediaLibraryService() {
         activeBookId = null
         activeChapters = emptyList()
         activeLastListenedChapter = 1
-        activeHighestUnlockedChapter = 1
+        activeHighestUnlockedChapter = 0
+        activeSummaryChapterOffset = 0
         hasLoadedAudio = false
         pausedAtMs = null
         lastErrorMessage = null
@@ -765,7 +804,8 @@ class PlaybackService : MediaLibraryService() {
             currentHighestUnlocked = activeHighestUnlockedChapter,
             previousChapter = previousChapter,
             playbackChapter = nextChapter,
-            syncEnabled = activeSyncSummariesWithPlayback
+            syncEnabled = activeSyncSummariesWithPlayback,
+            summaryChapterOffset = activeSummaryChapterOffset
         )
         activeLastListenedChapter = nextChapter
         activeHighestUnlockedChapter = nextUnlocked
@@ -823,7 +863,8 @@ class PlaybackService : MediaLibraryService() {
             currentHighestUnlocked = activeHighestUnlockedChapter,
             previousChapter = previousChapter,
             playbackChapter = nextChapter,
-            syncEnabled = activeSyncSummariesWithPlayback
+            syncEnabled = activeSyncSummariesWithPlayback,
+            summaryChapterOffset = activeSummaryChapterOffset
         )
         activeLastListenedChapter = nextChapter
         activeHighestUnlockedChapter = nextUnlocked
@@ -852,7 +893,8 @@ class PlaybackService : MediaLibraryService() {
             currentHighestUnlocked = activeHighestUnlockedChapter,
             previousChapter = previousChapter,
             playbackChapter = nextChapter,
-            syncEnabled = activeSyncSummariesWithPlayback
+            syncEnabled = activeSyncSummariesWithPlayback,
+            summaryChapterOffset = activeSummaryChapterOffset
         )
         enqueueWrite { repo ->
             repo.updatePlaybackProgress(

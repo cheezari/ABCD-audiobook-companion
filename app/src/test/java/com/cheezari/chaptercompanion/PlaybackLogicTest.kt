@@ -10,9 +10,54 @@ class PlaybackLogicTest {
 
     @Test
     fun rewindingPlaybackNeverDecreasesHighestUnlockedChapter() {
-        assertEquals(5, computeSyncedUnlockChapter(currentHighestUnlocked = 5, playbackChapter = 2, syncEnabled = true))
-        assertEquals(6, computeSyncedUnlockChapter(currentHighestUnlocked = 5, playbackChapter = 6, syncEnabled = true))
-        assertEquals(5, computeSyncedUnlockChapter(currentHighestUnlocked = 5, playbackChapter = 8, syncEnabled = false))
+        assertEquals(
+            5,
+            computeSyncedUnlockChapter(
+                currentHighestUnlocked = 5,
+                playbackChapter = 2,
+                syncEnabled = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertEquals(
+            5,
+            computeSyncedUnlockChapter(
+                currentHighestUnlocked = 5,
+                playbackChapter = 6,
+                syncEnabled = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertEquals(
+            6,
+            computeSyncedUnlockChapter(
+                currentHighestUnlocked = 5,
+                playbackChapter = 7,
+                syncEnabled = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertEquals(
+            5,
+            computeSyncedUnlockChapter(
+                currentHighestUnlocked = 5,
+                playbackChapter = 8,
+                syncEnabled = false,
+                summaryChapterOffset = 0
+            )
+        )
+    }
+
+    @Test
+    fun completionGatingUnlocksChapterOnlyAfterItFinishes() {
+        assertEquals(0, computeCompletedSummaryChapter(playbackAudioChapter = 1, summaryChapterOffset = 0))
+        assertEquals(1, computeCompletedSummaryChapter(playbackAudioChapter = 2, summaryChapterOffset = 0))
+        assertEquals(11, computeCompletedSummaryChapter(playbackAudioChapter = 14, summaryChapterOffset = -2))
+        assertEquals(12, computeCompletedSummaryChapter(playbackAudioChapter = 15, summaryChapterOffset = -2))
+        assertEquals(0, computeCompletedSummaryChapter(playbackAudioChapter = 2, summaryChapterOffset = -5))
+        assertEquals(12, mapAudioChapterToSummaryChapter(audioChapter = 14, summaryChapterOffset = -2))
+        assertEquals(MIN_SUMMARY_CHAPTER_OFFSET, clampSummaryChapterOffset(-250))
+        assertEquals(MAX_SUMMARY_CHAPTER_OFFSET, clampSummaryChapterOffset(250))
     }
 
     @Test
@@ -23,7 +68,8 @@ class PlaybackLogicTest {
                 currentHighestUnlocked = 2,
                 previousChapter = 5,
                 playbackChapter = 5,
-                syncEnabled = true
+                syncEnabled = true,
+                summaryChapterOffset = 0
             )
         )
         assertEquals(
@@ -32,16 +78,18 @@ class PlaybackLogicTest {
                 currentHighestUnlocked = 2,
                 previousChapter = 5,
                 playbackChapter = 3,
-                syncEnabled = true
+                syncEnabled = true,
+                summaryChapterOffset = 0
             )
         )
         assertEquals(
-            6,
+            5,
             computeSyncedUnlockOnChapterTransition(
                 currentHighestUnlocked = 2,
                 previousChapter = 5,
                 playbackChapter = 6,
-                syncEnabled = true
+                syncEnabled = true,
+                summaryChapterOffset = 0
             )
         )
         assertEquals(
@@ -50,7 +98,8 @@ class PlaybackLogicTest {
                 currentHighestUnlocked = 5,
                 previousChapter = 2,
                 playbackChapter = 3,
-                syncEnabled = true
+                syncEnabled = true,
+                summaryChapterOffset = 0
             )
         )
         assertEquals(
@@ -59,7 +108,108 @@ class PlaybackLogicTest {
                 currentHighestUnlocked = 2,
                 previousChapter = 5,
                 playbackChapter = 6,
-                syncEnabled = false
+                syncEnabled = false,
+                summaryChapterOffset = 0
+            )
+        )
+        assertEquals(
+            12,
+            computeSyncedUnlockOnChapterTransition(
+                currentHighestUnlocked = 11,
+                previousChapter = 14,
+                playbackChapter = 15,
+                syncEnabled = true,
+                summaryChapterOffset = -2
+            )
+        )
+    }
+
+    @Test
+    fun bookCompletionUnlocksFinalChapterUsingOffset() {
+        assertEquals(
+            10,
+            computeSyncedUnlockOnBookCompletion(
+                currentHighestUnlocked = 9,
+                totalAudioChapters = 10,
+                syncEnabled = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertEquals(
+            10,
+            computeSyncedUnlockOnBookCompletion(
+                currentHighestUnlocked = 9,
+                totalAudioChapters = 12,
+                syncEnabled = true,
+                summaryChapterOffset = -2
+            )
+        )
+        assertEquals(
+            9,
+            computeSyncedUnlockOnBookCompletion(
+                currentHighestUnlocked = 9,
+                totalAudioChapters = 12,
+                syncEnabled = false,
+                summaryChapterOffset = 0
+            )
+        )
+    }
+
+    @Test
+    fun shouldAutoUnlinkSummariesDetectsCountMismatchOnlyWhenLinkedWithZeroOffset() {
+        val twoChapterSummary = """
+            Chapter 1: Start
+            First.
+
+            Chapter 2: Next
+            Second.
+        """.trimIndent()
+        assertTrue(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 3,
+                summaryText = twoChapterSummary,
+                syncSummariesWithPlayback = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertFalse(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 2,
+                summaryText = twoChapterSummary,
+                syncSummariesWithPlayback = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertFalse(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 3,
+                summaryText = twoChapterSummary,
+                syncSummariesWithPlayback = false,
+                summaryChapterOffset = 0
+            )
+        )
+        assertFalse(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 3,
+                summaryText = twoChapterSummary,
+                syncSummariesWithPlayback = true,
+                summaryChapterOffset = -1
+            )
+        )
+        assertFalse(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 0,
+                summaryText = twoChapterSummary,
+                syncSummariesWithPlayback = true,
+                summaryChapterOffset = 0
+            )
+        )
+        assertFalse(
+            shouldAutoUnlinkSummariesForCountMismatch(
+                audioChapterCount = 3,
+                summaryText = "",
+                syncSummariesWithPlayback = true,
+                summaryChapterOffset = 0
             )
         )
     }

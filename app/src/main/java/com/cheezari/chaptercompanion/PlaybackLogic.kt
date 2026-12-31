@@ -36,27 +36,76 @@ fun resolveChapterIndexForPosition(
     return if (index >= 0) index + 1 else 1
 }
 
+const val MIN_SUMMARY_CHAPTER_OFFSET = -99
+const val MAX_SUMMARY_CHAPTER_OFFSET = 99
+
+fun clampSummaryChapterOffset(offset: Int): Int {
+    return offset.coerceIn(MIN_SUMMARY_CHAPTER_OFFSET, MAX_SUMMARY_CHAPTER_OFFSET)
+}
+
+fun mapAudioChapterToSummaryChapter(
+    audioChapter: Int,
+    summaryChapterOffset: Int
+): Int {
+    return audioChapter.coerceAtLeast(1) + summaryChapterOffset
+}
+
+fun computeCompletedSummaryChapter(
+    playbackAudioChapter: Int,
+    summaryChapterOffset: Int
+): Int {
+    val completedAudioChapter = (playbackAudioChapter.coerceAtLeast(1) - 1).coerceAtLeast(0)
+    if (completedAudioChapter == 0) return 0
+    return (completedAudioChapter + summaryChapterOffset).coerceAtLeast(0)
+}
+
 fun computeSyncedUnlockChapter(
     currentHighestUnlocked: Int,
     playbackChapter: Int,
-    syncEnabled: Boolean
+    syncEnabled: Boolean,
+    summaryChapterOffset: Int
 ): Int {
-    val safeCurrent = currentHighestUnlocked.coerceAtLeast(1)
+    val safeCurrent = currentHighestUnlocked.coerceAtLeast(0)
     if (!syncEnabled) return safeCurrent
-    // product: summary unlocks only advance with playback so rewinding never hides read chapters
-    return maxOf(safeCurrent, playbackChapter)
+    // product: unlock only completed chapters so listening mid-chapter never spoils that recap
+    return maxOf(safeCurrent, computeCompletedSummaryChapter(playbackChapter, summaryChapterOffset))
 }
 
 fun computeSyncedUnlockOnChapterTransition(
     currentHighestUnlocked: Int,
     previousChapter: Int,
     playbackChapter: Int,
-    syncEnabled: Boolean
+    syncEnabled: Boolean,
+    summaryChapterOffset: Int
 ): Int {
-    val safeCurrent = currentHighestUnlocked.coerceAtLeast(1)
+    val safeCurrent = currentHighestUnlocked.coerceAtLeast(0)
     // product: advance only when entering a later chapter so staying in Ch. N preserves Match Chapter N
     if (playbackChapter <= previousChapter.coerceAtLeast(1)) return safeCurrent
-    return computeSyncedUnlockChapter(safeCurrent, playbackChapter, syncEnabled)
+    return computeSyncedUnlockChapter(safeCurrent, playbackChapter, syncEnabled, summaryChapterOffset)
+}
+
+fun computeSyncedUnlockOnBookCompletion(
+    currentHighestUnlocked: Int,
+    totalAudioChapters: Int,
+    syncEnabled: Boolean,
+    summaryChapterOffset: Int
+): Int {
+    val safeCurrent = currentHighestUnlocked.coerceAtLeast(0)
+    if (!syncEnabled || totalAudioChapters <= 0) return safeCurrent
+    return maxOf(safeCurrent, (totalAudioChapters + summaryChapterOffset).coerceAtLeast(0))
+}
+
+fun shouldAutoUnlinkSummariesForCountMismatch(
+    audioChapterCount: Int,
+    summaryText: String,
+    syncSummariesWithPlayback: Boolean,
+    summaryChapterOffset: Int
+): Boolean {
+    if (!syncSummariesWithPlayback || summaryChapterOffset != 0 || audioChapterCount <= 0 || summaryText.isBlank()) {
+        return false
+    }
+    val sections = parseChapterSummarySections(summaryText)
+    return sections.isNotEmpty() && sections.size != audioChapterCount
 }
 
 fun computeAutoRewindPositionMs(

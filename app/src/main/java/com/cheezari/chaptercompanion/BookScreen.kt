@@ -34,16 +34,20 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,10 +75,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -89,9 +95,9 @@ fun BookScreen(
     matchCoverAccent: Boolean,
     isBusy: Boolean,
     onBack: () -> Unit,
-    onPlay: (bookId: String) -> Unit,
     onLinkAudioFile: (bookId: String) -> Unit,
     onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
+    onSummaryOffsetChanged: (bookId: String, offset: Int) -> Unit,
     onMatchSummaryToPlayback: (bookId: String) -> Unit,
     onGenerateSummary: (bookId: String) -> Unit,
     onSummaryChanged: (bookId: String, summary: String) -> Unit,
@@ -117,13 +123,84 @@ fun BookScreen(
     val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
         resolveBookCoverSeedColor(book, matchCoverAccent)
     }
+    BookScreenContent(
+        book = book,
+        coverSeed = coverSeed,
+        defaultListeningSpeed = defaultListeningSpeed,
+        matchCoverAccent = matchCoverAccent,
+        isBusy = isBusy,
+        onBack = onBack,
+        onLinkAudioFile = onLinkAudioFile,
+        onSyncSummariesChanged = onSyncSummariesChanged,
+        onSummaryOffsetChanged = onSummaryOffsetChanged,
+        onMatchSummaryToPlayback = onMatchSummaryToPlayback,
+        onGenerateSummary = onGenerateSummary,
+        onSummaryChanged = onSummaryChanged,
+        onCopySummaryPrompt = onCopySummaryPrompt,
+        onReadClipboard = onReadClipboard,
+        onBookmarkChanged = onBookmarkChanged,
+        onSpeedChanged = onSpeedChanged,
+        onUpdateMetadata = onUpdateMetadata,
+        onPickBookCover = onPickBookCover,
+        onFetchBookCover = onFetchBookCover,
+        onClearBookCover = onClearBookCover,
+        onRescanAudioMetadata = onRescanAudioMetadata,
+        onOpenChapterInjector = onOpenChapterInjector,
+        onToggleBookRead = onToggleBookRead,
+        onDeleteBook = onDeleteBook,
+        onReturnToPlayer = onReturnToPlayer,
+        showChrome = showChrome,
+        bottomContentPadding = bottomContentPadding,
+        openActionsTrigger = openActionsTrigger,
+        snackbarHost = snackbarHost,
+        modifier = modifier
+    )
+}
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun BookScreenContent(
+    book: SavedBookRecord,
+    coverSeed: Color?,
+    defaultListeningSpeed: Float,
+    matchCoverAccent: Boolean,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onLinkAudioFile: (bookId: String) -> Unit,
+    onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
+    onSummaryOffsetChanged: (bookId: String, offset: Int) -> Unit,
+    onMatchSummaryToPlayback: (bookId: String) -> Unit,
+    onGenerateSummary: (bookId: String) -> Unit,
+    onSummaryChanged: (bookId: String, summary: String) -> Unit,
+    onCopySummaryPrompt: (title: String, author: String) -> Unit,
+    onReadClipboard: () -> String?,
+    onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
+    onSpeedChanged: (bookId: String, newSpeed: Float) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPickBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String) -> Unit,
+    onClearBookCover: (bookId: String) -> Unit,
+    onRescanAudioMetadata: (bookId: String) -> Unit,
+    onOpenChapterInjector: (bookId: String) -> Unit,
+    onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
+    onDeleteBook: (bookId: String) -> Unit,
+    onReturnToPlayer: (() -> Unit)?,
+    showChrome: Boolean,
+    bottomContentPadding: Dp,
+    openActionsTrigger: Int,
+    snackbarHost: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val effectiveSpeed = resolveEffectiveSpeed(book.listeningSpeedOverride, defaultListeningSpeed)
     val isPlayable = book.audioState == AUDIO_STATE_PLAYABLE
     val isSyncedPlayable = isPlayable && book.syncSummariesWithPlayback
     val hasPreviousAudioFile = book.sourceFileName.isNotBlank()
     val showMatchPrompt = shouldShowMatchPlaybackPrompt(book)
+    val summarySections = remember(book.savedSummaryText) {
+        parseChapterSummarySections(book.savedSummaryText)
+    }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSummaryLinkSheet by remember { mutableStateOf(false) }
     var showActionsSheet by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
     var showConfirmDelete by remember { mutableStateOf(false) }
@@ -247,14 +324,7 @@ fun BookScreen(
                         }
                     }
 
-                    if (isPlayable) {
-                        BouncyPrimaryButton(
-                            text = "Play",
-                            icon = Icons.Rounded.PlayArrow,
-                            onClick = { onPlay(book.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
+                    if (!isPlayable) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             BouncyTonalButton(
                                 text = if (hasPreviousAudioFile) "Relink file" else "Link file",
@@ -287,51 +357,32 @@ fun BookScreen(
                         )
                     }
 
-                    if (isPlayable) {
+                    if (isPlayable && showMatchPrompt) {
+                        val completedTarget = computeCompletedSummaryChapter(
+                            playbackAudioChapter = book.lastListenedChapter,
+                            summaryChapterOffset = book.summaryChapterOffset
+                        )
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(20.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            IslandSwitchRow(
-                                title = "Sync summaries with playback",
-                                summary = {
-                                    Text("Unlock chapters as you listen without hiding read recaps.")
-                                },
-                                checked = book.syncSummariesWithPlayback,
-                                onCheckedChange = { enabled -> onSyncSummariesChanged(book.id, enabled) },
-                                leading = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Sync,
-                                        contentDescription = null
-                                    )
-                                }
-                            )
-                        }
-
-                        if (showMatchPrompt) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
                             ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp)
+                                Text(
+                                    text = "Playback finished Summary Chapter $completedTarget.",
+                                    style = MaterialTheme.typography.bodyMedium.tabular()
+                                )
+                                FilledTonalButton(
+                                    onClick = { onMatchSummaryToPlayback(book.id) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text(
-                                        text = "Playback is ahead at Chapter ${book.lastListenedChapter}.",
-                                        style = MaterialTheme.typography.bodyMedium.tabular()
-                                    )
-                                    FilledTonalButton(
-                                        onClick = { onMatchSummaryToPlayback(book.id) },
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text("Match Chapter ${book.lastListenedChapter}")
-                                    }
+                                    Text("Match Chapter $completedTarget")
                                 }
                             }
                         }
@@ -347,11 +398,24 @@ fun BookScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(20.dp)
                             ) {
-                                Text(
-                                    text = "Chapter Summaries",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    modifier = Modifier.semantics { heading() }
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Chapter Summaries",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                    if (isPlayable) {
+                                        SummaryLinkPill(
+                                            isLinked = book.syncSummariesWithPlayback,
+                                            offset = book.summaryChapterOffset,
+                                            onClick = { showSummaryLinkSheet = true }
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "Generate spoiler-safe chapter recaps or paste your own notes.",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -384,7 +448,17 @@ fun BookScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.semantics { heading() }
                             )
-                            Row {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (isPlayable) {
+                                    SummaryLinkPill(
+                                        isLinked = book.syncSummariesWithPlayback,
+                                        offset = book.summaryChapterOffset,
+                                        onClick = { showSummaryLinkSheet = true }
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         if (book.savedSummaryText.isNotBlank()) {
@@ -417,7 +491,7 @@ fun BookScreen(
                         SpoilerSafeSummaryCard(
                             summaryText = book.savedSummaryText,
                             currentChapter = if (isSyncedPlayable) {
-                                book.lastListenedChapter
+                                computeCompletedSummaryChapter(book.lastListenedChapter, book.summaryChapterOffset)
                             } else {
                                 book.highestUnlockedChapter
                             },
@@ -444,6 +518,25 @@ fun BookScreen(
             )
         }
 
+        if (showSummaryLinkSheet && isPlayable) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showSummaryLinkSheet = false },
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                SummarySyncSheetContent(
+                    audioChapterCount = book.chapters.size,
+                    summaryChapterCount = summarySections.size,
+                    currentAudioChapter = book.lastListenedChapter,
+                    syncEnabled = book.syncSummariesWithPlayback,
+                    chapterOffset = book.summaryChapterOffset,
+                    onSyncChanged = { enabled -> onSyncSummariesChanged(book.id, enabled) },
+                    onOffsetChanged = { offset -> onSummaryOffsetChanged(book.id, offset) }
+                )
+            }
+        }
+
         if (showActionsSheet) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -457,16 +550,7 @@ fun BookScreen(
                         .fillMaxWidth()
                         .padding(bottom = 24.dp)
                 ) {
-                    if (isPlayable) {
-                        IslandRow(
-                            title = "Play",
-                            leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                            onClick = {
-                                showActionsSheet = false
-                                onPlay(book.id)
-                            }
-                        )
-                    } else {
+                    if (!isPlayable) {
                         IslandRow(
                             title = if (hasPreviousAudioFile) "Relink file" else "Link file",
                             leading = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
@@ -491,14 +575,6 @@ fun BookScreen(
                         onClick = {
                             showActionsSheet = false
                             onRescanAudioMetadata(book.id)
-                        }
-                    )
-                    IslandRow(
-                        title = "Paste / Edit Summary",
-                        leading = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
-                        onClick = {
-                            showActionsSheet = false
-                            openEditSummary()
                         }
                     )
                     IslandRow(
@@ -853,8 +929,10 @@ fun BookScreen(
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                                 Text(
-                                                    text = "Player",
-                                                    style = MaterialTheme.typography.labelLarge
+                                                    text = "Swipe down for player",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -910,5 +988,297 @@ fun BookScreen(
                 .padding(bottom = bottomContentPadding + 32.dp)
         )
         bookSheetsAndDialogs()
+    }
+}
+
+private fun formatSummaryOffsetBadge(offset: Int): String {
+    return when {
+        offset > 0 -> "+$offset"
+        else -> offset.toString()
+    }
+}
+
+@Composable
+private fun SummaryLinkPill(
+    isLinked: Boolean,
+    offset: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val linkPillInteraction = remember { MutableInteractionSource() }
+    val offsetText = formatSummaryOffsetBadge(offset)
+    Surface(
+        onClick = onClick,
+        interactionSource = linkPillInteraction,
+        shape = CircleShape,
+        color = if (isLinked) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (isLinked) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .bouncyPress(interactionSource = linkPillInteraction, pressedScale = 0.94f)
+            .semantics {
+                contentDescription = if (isLinked) {
+                    "Summaries linked to playback"
+                } else {
+                    "Summaries unlinked"
+                }
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = if (isLinked) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            if (isLinked && offset != 0) {
+                Text(
+                    text = offsetText,
+                    style = MaterialTheme.typography.labelLarge.tabular()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SummarySyncSheetContent(
+    audioChapterCount: Int,
+    summaryChapterCount: Int,
+    currentAudioChapter: Int,
+    syncEnabled: Boolean,
+    chapterOffset: Int,
+    onSyncChanged: (Boolean) -> Unit,
+    onOffsetChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val mappedChapter = mapAudioChapterToSummaryChapter(
+        audioChapter = currentAudioChapter,
+        summaryChapterOffset = chapterOffset
+    )
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text(
+            text = "Summary Sync",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .semantics { heading() }
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            IslandSwitchRow(
+                title = "Link summaries with playback",
+                summary = {
+                    Text("Unlock each summary after its chapter finishes.")
+                },
+                checked = syncEnabled,
+                onCheckedChange = onSyncChanged,
+                leading = {
+                    Icon(
+                        imageVector = if (syncEnabled) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                        contentDescription = null
+                    )
+                }
+            )
+        }
+        if (audioChapterCount > 0 && summaryChapterCount > 0 && summaryChapterCount != audioChapterCount) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Audiobook has $audioChapterCount chapters; summary has $summaryChapterCount chapters. Adjust the offset below to align them.",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Chapter offset",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    TextButton(
+                        onClick = { onOffsetChanged(0) },
+                        enabled = chapterOffset != 0
+                    ) {
+                        Text("Reset")
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { onOffsetChanged(clampSummaryChapterOffset(chapterOffset - 1)) },
+                        enabled = chapterOffset > MIN_SUMMARY_CHAPTER_OFFSET,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Decrease chapter offset"
+                        )
+                    }
+                    Text(
+                        text = formatSummaryOffsetBadge(chapterOffset),
+                        style = MaterialTheme.typography.titleLarge.tabular(),
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                    FilledTonalIconButton(
+                        onClick = { onOffsetChanged(clampSummaryChapterOffset(chapterOffset + 1)) },
+                        enabled = chapterOffset < MAX_SUMMARY_CHAPTER_OFFSET,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Increase chapter offset"
+                        )
+                    }
+                }
+                Text(
+                    text = if (mappedChapter >= 1) {
+                        "Audio Chapter $currentAudioChapter → Summary Chapter $mappedChapter"
+                    } else {
+                        "Audio Chapter $currentAudioChapter (before Summary Chapter 1)"
+                    },
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@PreviewLightDark
+@Composable
+private fun SummarySyncSheetPreview() {
+    AbcdTheme {
+        CoverTheme(
+            coverAccentColor = Color(0xFFF4D03F),
+            enabled = true
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    BottomSheetDefaults.DragHandle()
+                    SummarySyncSheetContent(
+                        audioChapterCount = 14,
+                        summaryChapterCount = 12,
+                        currentAudioChapter = 14,
+                        syncEnabled = true,
+                        chapterOffset = -2,
+                        onSyncChanged = {},
+                        onOffsetChanged = {}
+                    )
+                }
+            }
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun BookScreenSummariesPreview() {
+    val sampleBook = SavedBookRecord(
+        id = "preview-summaries-book",
+        title = "Project Hail Mary",
+        author = "Andy Weir",
+        audioState = AUDIO_STATE_PLAYABLE,
+        lastListenedChapter = 1,
+        highestUnlockedChapter = 0,
+        syncSummariesWithPlayback = true,
+        summaryChapterOffset = 0,
+        totalDurationSeconds = 58_200.0,
+        listeningSpeedOverride = 1.5f,
+        chapters = (1..3).map { index ->
+            FinalChapter(startSeconds = (index - 1) * 1_800.0, title = "Chapter $index", durationSeconds = 1_800.0)
+        },
+        savedSummaryText = """
+            Chapter 1: Awakening
+            Ryland wakes up with no memory on a strange ship.
+
+            Chapter 2: Experiments
+            He tests gravity and realizes he is not on Earth.
+
+            Chapter 3: The Crew
+            Memories of his mission start to return.
+        """.trimIndent()
+    )
+    AbcdTheme {
+        Surface {
+            BookScreenContent(
+                book = sampleBook,
+                coverSeed = Color(0xFFF4D03F),
+                defaultListeningSpeed = 1.0f,
+                matchCoverAccent = true,
+                isBusy = false,
+                onBack = {},
+                onLinkAudioFile = {},
+                onSyncSummariesChanged = { _, _ -> },
+                onSummaryOffsetChanged = { _, _ -> },
+                onMatchSummaryToPlayback = {},
+                onGenerateSummary = {},
+                onSummaryChanged = { _, _ -> },
+                onCopySummaryPrompt = { _, _ -> },
+                onReadClipboard = { null },
+                onBookmarkChanged = { _, _ -> },
+                onSpeedChanged = { _, _ -> },
+                onUpdateMetadata = { _, _, _, _ -> },
+                onPickBookCover = {},
+                onFetchBookCover = {},
+                onClearBookCover = {},
+                onRescanAudioMetadata = {},
+                onOpenChapterInjector = {},
+                onToggleBookRead = { _, _ -> },
+                onDeleteBook = {},
+                onReturnToPlayer = {},
+                showChrome = true,
+                bottomContentPadding = 0.dp,
+                openActionsTrigger = 0,
+                snackbarHost = {}
+            )
+        }
     }
 }

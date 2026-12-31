@@ -247,7 +247,11 @@ internal fun isSummaryChapterLocked(
     chapterPositionIndex: Int,
     highestUnlockedChapter: Int
 ): Boolean {
-    return chapterPositionIndex > highestUnlockedChapter.coerceAtLeast(1)
+    return chapterPositionIndex > highestUnlockedChapter.coerceAtLeast(0)
+}
+
+internal fun formatSummaryChapterDropdownLabel(displayedChapter: Int): String {
+    return "Chapter ${displayedChapter.coerceAtLeast(1)}"
 }
 
 @Composable
@@ -268,8 +272,12 @@ fun SpoilerSafeSummaryCard(
     val maxSectionChapter = remember(sections) {
         sections.maxOfOrNull { it.positionIndex } ?: 1
     }
-    val safeHighestUnlocked = highestUnlockedChapter.coerceAtLeast(1)
-    val visibleAnchorChapter = minOf(currentChapter.coerceAtLeast(1), safeHighestUnlocked)
+    val safeHighestUnlocked = highestUnlockedChapter.coerceAtLeast(0)
+    val visibleAnchorChapter = if (safeHighestUnlocked == 0) {
+        0
+    } else {
+        minOf(currentChapter.coerceAtLeast(1), safeHighestUnlocked)
+    }
     val revealedChapters = remember(summaryText) { mutableStateMapOf<Int, Boolean>() }
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -278,7 +286,7 @@ fun SpoilerSafeSummaryCard(
     if (sections.isEmpty()) return
 
     val initialPage = remember(summaryText) {
-        findSectionIndexForChapter(sections, visibleAnchorChapter)
+        findSectionIndexForChapter(sections, visibleAnchorChapter.coerceAtLeast(1))
     }
     val pagerState = rememberPagerState(
         initialPage = initialPage,
@@ -286,11 +294,15 @@ fun SpoilerSafeSummaryCard(
     )
 
     LaunchedEffect(visibleAnchorChapter, sections) {
-        val targetPage = findSectionIndexForChapter(sections, visibleAnchorChapter)
+        val targetPage = findSectionIndexForChapter(sections, visibleAnchorChapter.coerceAtLeast(1))
         if (pagerState.currentPage != targetPage) {
             pagerState.animateScrollToPage(targetPage)
         }
     }
+
+    val displayedChapter = sections.getOrNull(pagerState.currentPage)?.positionIndex
+        ?: visibleAnchorChapter.coerceAtLeast(1)
+    val isDisplayedChapterLocked = isSummaryChapterLocked(displayedChapter, safeHighestUnlocked)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -318,15 +330,18 @@ fun SpoilerSafeSummaryCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
+                            if (isDisplayedChapterLocked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Locked",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             Text(
-                                text = when {
-                                    manualControlsEnabled -> "Bookmark: Ch. $currentChapter"
-                                    currentChapter > safeHighestUnlocked -> "Unlocked: Ch. $safeHighestUnlocked"
-                                    else -> "Ch. $currentChapter"
-                                },
+                                text = formatSummaryChapterDropdownLabel(displayedChapter),
                                 style = MaterialTheme.typography.titleSmall.tabular(),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -394,8 +409,8 @@ fun SpoilerSafeSummaryCard(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalIconButton(
-                            onClick = { onCurrentChapterChange((currentChapter - 1).coerceAtLeast(1)) },
-                            enabled = currentChapter > 1,
+                            onClick = { onCurrentChapterChange((currentChapter - 1).coerceAtLeast(0)) },
+                            enabled = currentChapter > 0,
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
@@ -586,7 +601,7 @@ fun SpoilerSafeSummaryCard(
                                 onClick = { onCurrentChapterChange(sec.positionIndex) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text("Set bookmark to Ch. ${sec.positionIndex}")
+                                Text("Unlock through Chapter ${sec.positionIndex}")
                             }
                         }
                     }

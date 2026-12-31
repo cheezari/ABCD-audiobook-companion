@@ -47,7 +47,8 @@ private data class PendingLoadRequest(
 private data class PendingSummarySync(
     val bookId: String,
     val syncSummariesWithPlayback: Boolean? = null,
-    val highestUnlockedChapter: Int? = null
+    val highestUnlockedChapter: Int? = null,
+    val summaryChapterOffset: Int? = null
 )
 
 class PlaybackController(context: Context) {
@@ -306,18 +307,21 @@ class PlaybackController(context: Context) {
     fun updateSummarySyncState(
         bookId: String,
         syncSummariesWithPlayback: Boolean? = null,
-        highestUnlockedChapter: Int? = null
+        highestUnlockedChapter: Int? = null,
+        summaryChapterOffset: Int? = null
     ) {
-        if (syncSummariesWithPlayback == null && highestUnlockedChapter == null) return
+        if (syncSummariesWithPlayback == null && highestUnlockedChapter == null && summaryChapterOffset == null) return
         val controller = mediaController
+        val clampedOffset = summaryChapterOffset?.let { clampSummaryChapterOffset(it) }
         if (controller == null) {
             // guard: retain updates by bookId even with no pending load so reconnecting flushes them
             val current = pendingSummarySyncUpdates[bookId]
             pendingSummarySyncUpdates[bookId] = PendingSummarySync(
                 bookId = bookId,
                 syncSummariesWithPlayback = syncSummariesWithPlayback ?: current?.syncSummariesWithPlayback,
-                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
-                    ?: current?.highestUnlockedChapter
+                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(0)
+                    ?: current?.highestUnlockedChapter,
+                summaryChapterOffset = clampedOffset ?: current?.summaryChapterOffset
             )
             return
         }
@@ -326,7 +330,8 @@ class PlaybackController(context: Context) {
             update = PendingSummarySync(
                 bookId = bookId,
                 syncSummariesWithPlayback = syncSummariesWithPlayback,
-                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(1)
+                highestUnlockedChapter = highestUnlockedChapter?.coerceAtLeast(0),
+                summaryChapterOffset = clampedOffset
             )
         )
     }
@@ -373,7 +378,10 @@ class PlaybackController(context: Context) {
                 putBoolean(EXTRA_SYNC_SUMMARIES_WITH_PLAYBACK, it)
             }
             update.highestUnlockedChapter?.let {
-                putInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER, it.coerceAtLeast(1))
+                putInt(EXTRA_HIGHEST_UNLOCKED_CHAPTER, it.coerceAtLeast(0))
+            }
+            update.summaryChapterOffset?.let {
+                putInt(EXTRA_SUMMARY_CHAPTER_OFFSET, clampSummaryChapterOffset(it))
             }
         }
         controller.sendCustomCommand(SessionCommand(CMD_UPDATE_SUMMARY_SYNC, Bundle.EMPTY), args)

@@ -360,13 +360,15 @@ fun ChapterDecoderApp(
                                 matchCoverAccent = uiState.appSettings.matchCoverAccent,
                                 isBusy = uiState.isBusy,
                                 onBack = { viewModel.navigateBackToLibrary() },
-                                onPlay = { bookId -> viewModel.openPlayer(bookId) },
                                 onLinkAudioFile = { bookId ->
                                     viewModel.prepareLinkAudioFile(bookId)
                                     linkAudioPickerLauncher.launch(arrayOf("audio/*"))
                                 },
                                 onSyncSummariesChanged = { bookId, enabled ->
                                     viewModel.setSyncSummariesWithPlayback(bookId, enabled)
+                                },
+                                onSummaryOffsetChanged = { bookId, offset ->
+                                    viewModel.setSummaryChapterOffset(bookId, offset)
                                 },
                                 onMatchSummaryToPlayback = { bookId ->
                                     viewModel.matchSummaryBookmarkToPlayback(bookId)
@@ -439,6 +441,9 @@ fun ChapterDecoderApp(
                                 },
                                 onSyncSummariesChanged = { bookId, enabled ->
                                     viewModel.setSyncSummariesWithPlayback(bookId, enabled)
+                                },
+                                onSummaryOffsetChanged = { bookId, offset ->
+                                    viewModel.setSummaryChapterOffset(bookId, offset)
                                 },
                                 onMatchSummaryToPlayback = { bookId ->
                                     viewModel.matchSummaryBookmarkToPlayback(bookId)

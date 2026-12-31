@@ -262,6 +262,15 @@ class SpoilerSafeSummaryViewerTest {
     }
 
     @Test
+    fun zeroHighestUnlockedLocksChapterOneAndDropdownUsesChapterPrefix() {
+        assertTrue(isSummaryChapterLocked(chapterPositionIndex = 1, highestUnlockedChapter = 0))
+        assertFalse(isSummaryChapterLocked(chapterPositionIndex = 1, highestUnlockedChapter = 1))
+        assertTrue(isSummaryChapterLocked(chapterPositionIndex = 2, highestUnlockedChapter = 1))
+        assertEquals("Chapter 1", formatSummaryChapterDropdownLabel(0))
+        assertEquals("Chapter 3", formatSummaryChapterDropdownLabel(3))
+    }
+
+    @Test
     fun parseChapterSummarySectionsParsesStandaloneBoldPrologue() {
         val raw = """
             **Prologue**
@@ -289,7 +298,7 @@ class SpoilerSafeSummaryViewerTest {
         assertFalse(isSummaryChapterLocked(3, highestUnlockedChapter))
         assertFalse(isSummaryChapterLocked(5, highestUnlockedChapter))
         assertTrue(isSummaryChapterLocked(6, highestUnlockedChapter))
-        assertFalse(isSummaryChapterLocked(1, 0))
+        assertTrue(isSummaryChapterLocked(1, 0))
         assertTrue(isSummaryChapterLocked(2, 0))
     }
 }

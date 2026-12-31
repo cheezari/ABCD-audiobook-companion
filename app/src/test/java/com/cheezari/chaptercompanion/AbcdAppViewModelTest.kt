@@ -153,6 +153,7 @@ class AbcdAppViewModelTest {
             FinalChapter(startSeconds = 1200.0, title = "   ")
         )
 
+        assertEquals("Chapter 1", resolvePlayerChapterLabel(chapters, 1, highestUnlockedChapter = 0))
         assertEquals("The Awakening", resolvePlayerChapterLabel(chapters, 1, highestUnlockedChapter = 1))
         assertEquals("Chapter 2", resolvePlayerChapterLabel(chapters, 2, highestUnlockedChapter = 1))
         assertEquals("Secret Betrayal", resolvePlayerChapterLabel(chapters, 2, highestUnlockedChapter = 2))
@@ -201,12 +202,16 @@ class AbcdAppViewModelTest {
         assertTrue(shouldShowMatchPlaybackPrompt(reEnabled))
 
         val matched = applyMatchSummaryToPlayback(reEnabled)
-        assertEquals(5, matched.highestUnlockedChapter)
+        assertEquals(4, matched.highestUnlockedChapter)
         assertFalse(shouldShowMatchPlaybackPrompt(matched))
 
         val rewound = matched.copy(lastListenedChapter = 2)
-        assertEquals(5, applyMatchSummaryToPlayback(rewound).highestUnlockedChapter)
+        assertEquals(4, applyMatchSummaryToPlayback(rewound).highestUnlockedChapter)
         assertFalse(shouldShowMatchPlaybackPrompt(rewound))
+
+        val offsetBook = applySummaryChapterOffset(unlinked, offset = -2)
+        assertEquals(-2, offsetBook.summaryChapterOffset)
+        assertEquals(2, computeCompletedSummaryChapter(offsetBook.lastListenedChapter, offsetBook.summaryChapterOffset))
 
         val summaryOnly = reEnabled.copy(audioState = AUDIO_STATE_SUMMARY_ONLY)
         assertFalse(shouldShowMatchPlaybackPrompt(summaryOnly))
@@ -263,6 +268,7 @@ class AbcdAppViewModelTest {
             lastListenedChapter = 1,
             highestUnlockedChapter = 1,
             syncSummariesWithPlayback = true,
+            summaryChapterOffset = 0,
             audioState = AUDIO_STATE_SUMMARY_ONLY,
             audioFileUri = null
         )
@@ -272,6 +278,7 @@ class AbcdAppViewModelTest {
             lastListenedChapter = 4,
             highestUnlockedChapter = 5,
             syncSummariesWithPlayback = false,
+            summaryChapterOffset = -2,
             audioState = AUDIO_STATE_PLAYABLE,
             audioFileUri = "content://local/book.m4b"
         )
@@ -286,6 +293,7 @@ class AbcdAppViewModelTest {
         assertEquals(4, merged.lastListenedChapter)
         assertEquals(5, merged.highestUnlockedChapter)
         assertFalse(merged.syncSummariesWithPlayback)
+        assertEquals(-2, merged.summaryChapterOffset)
         assertEquals(AUDIO_STATE_PLAYABLE, merged.audioState)
         assertEquals("content://local/book.m4b", merged.audioFileUri)
     }
