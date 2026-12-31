@@ -1,11 +1,15 @@
 package com.cheezari.chaptercompanion
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -62,7 +66,8 @@ data class SavedBookRecord(
     val syncSummariesWithPlayback: Boolean = true,
     val audioFileUri: String? = null,
     val customAccentColor: Int? = null,
-    val summaryChapterOffset: Int = 0
+    val summaryChapterOffset: Int = 0,
+    val accentIntensity: Float = DEFAULT_ACCENT_INTENSITY
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         // product: exclude audioFileUri because SAF URIs are device-specific and not portable across backups
@@ -81,6 +86,7 @@ data class SavedBookRecord(
         put("highestUnlockedChapter", highestUnlockedChapter.coerceAtLeast(0))
         put("syncSummariesWithPlayback", syncSummariesWithPlayback)
         put("summaryChapterOffset", clampSummaryChapterOffset(summaryChapterOffset))
+        put("accentIntensity", clampAccentIntensity(accentIntensity).toDouble())
         if (customAccentColor != null) {
             put("customAccentColor", customAccentColor)
         }
@@ -194,7 +200,12 @@ data class SavedBookRecord(
                 } else {
                     null
                 },
-                summaryChapterOffset = clampSummaryChapterOffset(obj.optInt("summaryChapterOffset", 0))
+                summaryChapterOffset = clampSummaryChapterOffset(obj.optInt("summaryChapterOffset", 0)),
+                accentIntensity = if (obj.has("accentIntensity") && !obj.isNull("accentIntensity")) {
+                    clampAccentIntensity(obj.optDouble("accentIntensity", DEFAULT_ACCENT_INTENSITY.toDouble()).toFloat())
+                } else {
+                    DEFAULT_ACCENT_INTENSITY
+                }
             )
         }
     }
@@ -504,6 +515,148 @@ suspend fun importLibraryBackupFromUri(
             add(parsed.copy(id = safeId, coverFilePath = restoredCoverPath))
         }
     }
+}
+
+data class OpenLibraryCoverCandidate(
+    val coverId: Int,
+    val title: String,
+    val subtitle: String,
+    val previewBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is OpenLibraryCoverCandidate) return false
+        return coverId == other.coverId &&
+            title == other.title &&
+            subtitle == other.subtitle &&
+            previewBytes.contentEquals(other.previewBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = coverId
+        result = 31 * result + title.hashCode()
+        result = 31 * result + subtitle.hashCode()
+        result = 31 * result + (previewBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
+internal fun parseOpenLibraryCoverCandidates(
+    jsonBody: String,
+    maxCount: Int = 6
+): List<OpenLibraryCoverCandidate> {
+    if (jsonBody.isBlank() || maxCount <= 0) return emptyList()
+    val docs = runCatching { JSONObject(jsonBody).optJSONArray("docs") }.getOrNull() ?: return emptyList()
+    val seenIds = mutableSetOf<Int>()
+    val candidates = mutableListOf<OpenLibraryCoverCandidate>()
+    for (i in 0 until docs.length()) {
+        if (candidates.size >= maxCount) break
+        val item = docs.optJSONObject(i) ?: continue
+        val coverId = item.optInt("cover_i", -1)
+        if (coverId <= 0 || !seenIds.add(coverId)) continue
+        val title = item.optString("title", "").trim().ifBlank { "Untitled" }
+        val author = item.optJSONArray("author_name")?.optString(0, "")?.trim().orEmpty()
+        val year = item.optInt("first_publish_year", 0)
+        val subtitle = buildList {
+            if (author.isNotBlank()) add(author)
+            if (year > 0) add(year.toString())
+        }.joinToString(" • ")
+        candidates.add(
+            OpenLibraryCoverCandidate(
+                coverId = coverId,
+                title = title,
+                subtitle = subtitle
+            )
+        )
+    }
+    return candidates
+}
+
+fun readImageBytesFromClipboard(context: Context): ByteArray? {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val clip = clipboard.primaryClip ?: return null
+    for (i in 0 until clip.itemCount) {
+        val uri = clip.getItemAt(i)?.uri ?: continue
+        if (uri.scheme != "content") continue
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (mime.isNotBlank() && !mime.startsWith("image/", ignoreCase = true)) continue
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_COVER_INPUT_BYTES) return@use null
+                    output.write(buffer, 0, read)
+                }
+                output.toByteArray()
+            }
+        }.getOrNull()
+        if (bytes != null && bytes.isNotEmpty()) return bytes
+    }
+    return null
+}
+
+suspend fun searchOpenLibraryCoverCandidates(
+    title: String,
+    author: String,
+    maxCount: Int = 6
+): List<OpenLibraryCoverCandidate> = withContext(Dispatchers.IO) {
+    if (title.isBlank() || maxCount <= 0) return@withContext emptyList()
+    val client = baseHttpClient.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    try {
+        val qTitle = URLEncoder.encode(title.trim(), "UTF-8")
+        val qAuthor = if (author.isNotBlank()) "&author=" + URLEncoder.encode(author.trim(), "UTF-8") else ""
+        val searchUrl = "https://openlibrary.org/search.json?title=$qTitle$qAuthor&limit=10&fields=title,author_name,cover_i,first_publish_year"
+        val searchReq = Request.Builder().url(searchUrl).build()
+        val parsed = client.newCall(searchReq).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            parseOpenLibraryCoverCandidates(resp.body?.string().orEmpty(), maxCount = maxCount)
+        }
+        if (parsed.isEmpty()) return@withContext emptyList()
+
+        coroutineScope {
+            parsed.map { candidate ->
+                async(Dispatchers.IO) {
+                    val thumbUrl = "https://covers.openlibrary.org/b/id/${candidate.coverId}-M.jpg?default=false"
+                    val bytes = runCatching {
+                        client.newCall(Request.Builder().url(thumbUrl).build()).execute().use { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.isNotEmpty() }
+                        }
+                    }.getOrNull()
+                    if (bytes != null) candidate.copy(previewBytes = bytes) else null
+                }
+            }.awaitAll().filterNotNull()
+        }
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+suspend fun downloadOpenLibraryCoverToDisk(
+    context: Context,
+    bookId: String,
+    candidate: OpenLibraryCoverCandidate
+): String = withContext(Dispatchers.IO) {
+    val client = baseHttpClient.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+    val imgUrl = "https://covers.openlibrary.org/b/id/${candidate.coverId}-L.jpg?default=false"
+    val largeBytes = runCatching {
+        client.newCall(Request.Builder().url(imgUrl).build()).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body?.bytes()?.takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull()
+    val bytesToSave = largeBytes ?: candidate.previewBytes ?: return@withContext ""
+    saveCoverBytesToDisk(context, bookId, bytesToSave)
 }
 
 suspend fun fetchBookCoverFromOpenLibrary(

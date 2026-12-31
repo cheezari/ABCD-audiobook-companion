@@ -1,5 +1,8 @@
 package com.cheezari.chaptercompanion
 
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -15,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +41,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +53,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Button
@@ -88,20 +96,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 fun segmentedShape(index: Int, count: Int): RoundedCornerShape {
@@ -743,10 +756,16 @@ fun ListeningSpeedSheet(
 fun EditBookDetailsSheet(
     book: SavedBookRecord,
     isBusy: Boolean,
+    openLibraryChoices: List<OpenLibraryCoverCandidate>,
     onPickCover: () -> Unit,
-    onFetchCover: () -> Unit,
-    onClearCover: () -> Unit,
-    onSave: (title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPasteCover: () -> Unit,
+    onFetchCover: (title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetCover: () -> Unit,
+    onPreviewAccent: (customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitAccent: (customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onSave: (title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -757,7 +776,10 @@ fun EditBookDetailsSheet(
         loadCachedCoverSeedColor(book.coverFilePath)
     }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            onDismissOpenLibraryChoices()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
@@ -766,9 +788,15 @@ fun EditBookDetailsSheet(
             coverSwatches = coverSwatches,
             autoColor = autoColor,
             isBusy = isBusy,
+            openLibraryChoices = openLibraryChoices,
             onPickCover = onPickCover,
+            onPasteCover = onPasteCover,
             onFetchCover = onFetchCover,
-            onClearCover = onClearCover,
+            onSelectOpenLibraryCover = onSelectOpenLibraryCover,
+            onDismissOpenLibraryChoices = onDismissOpenLibraryChoices,
+            onResetCover = onResetCover,
+            onPreviewAccent = onPreviewAccent,
+            onCommitAccent = onCommitAccent,
             onSave = onSave
         )
     }
@@ -781,138 +809,334 @@ internal fun EditBookDetailsContent(
     coverSwatches: List<Color>,
     autoColor: Color?,
     isBusy: Boolean,
+    openLibraryChoices: List<OpenLibraryCoverCandidate>,
     onPickCover: () -> Unit,
-    onFetchCover: () -> Unit,
-    onClearCover: () -> Unit,
-    onSave: (title: String, author: String, customAccentColor: Int?) -> Unit
+    onPasteCover: () -> Unit,
+    onFetchCover: (title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetCover: () -> Unit,
+    onPreviewAccent: (customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitAccent: (customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onSave: (title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit
 ) {
-    var draftTitle by remember(book.id, book.title) { mutableStateOf(book.title) }
-    var draftAuthor by remember(book.id, book.author) { mutableStateOf(book.author) }
-    var draftAccentColor by remember(book.id, book.customAccentColor) { mutableStateOf(book.customAccentColor) }
-    val activePreviewColor = draftAccentColor?.let { Color(it) }
-        ?: autoColor
-        ?: MaterialTheme.colorScheme.primary
+    // guard: key draft fields only by book.id so live accent updates do not reset typed text
+    var draftTitle by remember(book.id) { mutableStateOf(book.title) }
+    var draftAuthor by remember(book.id) { mutableStateOf(book.author) }
+    var draftAccentColor by remember(book.id) { mutableStateOf(book.customAccentColor) }
+    var draftIntensity by remember(book.id) { mutableStateOf(clampAccentIntensity(book.accentIntensity)) }
+    val activeSeedColor = draftAccentColor?.let { Color(it) } ?: autoColor
+    val canResetCover = book.coverFilePath.isNotBlank() || !book.audioFileUri.isNullOrBlank()
+    val view = LocalView.current
+    val performIntensityTick = {
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(constant)
+    }
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 28.dp)
+    CoverTheme(
+        coverAccentColor = activeSeedColor,
+        enabled = activeSeedColor != null,
+        intensity = draftIntensity
     ) {
-        Text(
-            text = "Edit Book Details",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() }
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth()
+        val activePreviewColor = MaterialTheme.colorScheme.primary
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
         ) {
-            BookCoverThumbnail(coverPath = book.coverFilePath, size = 84.dp)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
+            Text(
+                text = "Edit Book Details",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() }
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val pickInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
-                    onClick = onPickCover,
-                    enabled = !isBusy,
-                    interactionSource = pickInteraction,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .bouncyPress(interactionSource = pickInteraction)
+                BookCoverThumbnail(coverPath = book.coverFilePath, size = 84.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pick Image", maxLines = 1)
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val fetchInteraction = remember { MutableInteractionSource() }
-                    OutlinedButton(
-                        onClick = onFetchCover,
-                        enabled = !isBusy && draftTitle.isNotBlank(),
-                        interactionSource = fetchInteraction,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .bouncyPress(interactionSource = fetchInteraction)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Open Library", maxLines = 1)
-                    }
-                    if (book.coverFilePath.isNotBlank()) {
-                        val removeInteraction = remember { MutableInteractionSource() }
-                        TextButton(
-                            onClick = onClearCover,
+                        val pickInteraction = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = onPickCover,
                             enabled = !isBusy,
-                            interactionSource = removeInteraction,
+                            interactionSource = pickInteraction,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .bouncyPress(interactionSource = removeInteraction)
+                                .weight(1f)
+                                .height(44.dp)
+                                .bouncyPress(interactionSource = pickInteraction)
                         ) {
-                            Text("Remove", maxLines = 1)
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Pick image",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        val pasteInteraction = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = onPasteCover,
+                            enabled = !isBusy,
+                            interactionSource = pasteInteraction,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .bouncyPress(interactionSource = pasteInteraction)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Paste",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val fetchInteraction = remember { MutableInteractionSource() }
+                        OutlinedButton(
+                            onClick = { onFetchCover(draftTitle.trim(), draftAuthor.trim()) },
+                            enabled = !isBusy && draftTitle.isNotBlank(),
+                            interactionSource = fetchInteraction,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .bouncyPress(interactionSource = fetchInteraction)
+                        ) {
+                            Text(
+                                text = "Open Library",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        val resetInteraction = remember { MutableInteractionSource() }
+                        OutlinedButton(
+                            onClick = onResetCover,
+                            enabled = !isBusy && canResetCover,
+                            interactionSource = resetInteraction,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .bouncyPress(interactionSource = resetInteraction)
+                        ) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
             }
-        }
 
-        OutlinedTextField(
-            value = draftTitle,
-            onValueChange = { draftTitle = it },
-            label = { Text("Title") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = draftAuthor,
-            onValueChange = { draftAuthor = it },
-            label = { Text("Author") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Accent Color",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.semantics { heading() }
-                )
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(activePreviewColor)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                )
+            if (openLibraryChoices.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Choose a cover",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            IconButton(
+                                onClick = onDismissOpenLibraryChoices,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close cover choices",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(
+                                items = openLibraryChoices,
+                                key = { it.coverId }
+                            ) { candidate ->
+                                val bitmap = remember(candidate.coverId, candidate.previewBytes) {
+                                    candidate.previewBytes?.let { bytes ->
+                                        runCatching {
+                                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        }.getOrNull()
+                                    }
+                                }
+                                val itemInteraction = remember { MutableInteractionSource() }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .bouncyPress(interactionSource = itemInteraction, pressedScale = 0.94f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(
+                                            enabled = !isBusy,
+                                            interactionSource = itemInteraction,
+                                            indication = LocalIndication.current,
+                                            onClick = { onSelectOpenLibraryCover(candidate) }
+                                        )
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(width = 68.dp, height = 100.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                                    ) {
+                                        if (bitmap != null) {
+                                            Image(
+                                                bitmap = bitmap,
+                                                contentDescription = candidate.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = candidate.subtitle.ifBlank { candidate.title },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            FilterChip(
-                selected = draftAccentColor == null,
-                onClick = { draftAccentColor = null },
-                label = { Text("Auto (from cover)") }
+            OutlinedTextField(
+                value = draftTitle,
+                onValueChange = { draftTitle = it },
+                label = { Text("Title") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = draftAuthor,
+                onValueChange = { draftAuthor = it },
+                label = { Text("Author") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
             )
 
-            if (coverSwatches.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Accent Color",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(activePreviewColor)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    )
+                }
+
+                FilterChip(
+                    selected = draftAccentColor == null,
+                    onClick = {
+                        draftAccentColor = null
+                        onCommitAccent(null, draftIntensity)
+                    },
+                    label = { Text("Auto (from cover)") }
+                )
+
+                if (coverSwatches.isNotEmpty()) {
+                    Text(
+                        text = "From cover",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        coverSwatches.forEachIndexed { index, swatch ->
+                            val swatchArgb = (0xFF shl 24) or
+                                ((swatch.red * 255f).toInt().coerceIn(0, 255) shl 16) or
+                                ((swatch.green * 255f).toInt().coerceIn(0, 255) shl 8) or
+                                (swatch.blue * 255f).toInt().coerceIn(0, 255)
+                            AccentSwatchButton(
+                                color = swatch,
+                                selected = draftAccentColor == swatchArgb,
+                                label = "Cover color ${index + 1}",
+                                onClick = {
+                                    draftAccentColor = swatchArgb
+                                    onCommitAccent(swatchArgb, draftIntensity)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = "From cover",
+                    text = "Presets",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -920,47 +1144,77 @@ internal fun EditBookDetailsContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    coverSwatches.forEachIndexed { index, swatch ->
-                        val swatchArgb = (0xFF shl 24) or
-                            ((swatch.red * 255f).toInt().coerceIn(0, 255) shl 16) or
-                            ((swatch.green * 255f).toInt().coerceIn(0, 255) shl 8) or
-                            (swatch.blue * 255f).toInt().coerceIn(0, 255)
+                    BOOK_ACCENT_PRESET_SWATCHES.forEach { preset ->
                         AccentSwatchButton(
-                            color = swatch,
-                            selected = draftAccentColor == swatchArgb,
-                            label = "Cover color ${index + 1}",
-                            onClick = { draftAccentColor = swatchArgb }
+                            color = Color(preset.argb),
+                            selected = draftAccentColor == preset.argb,
+                            label = preset.label,
+                            onClick = {
+                                draftAccentColor = preset.argb
+                                onCommitAccent(preset.argb, draftIntensity)
+                            }
                         )
                     }
                 }
             }
 
-            Text(
-                text = "Presets",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                BOOK_ACCENT_PRESET_SWATCHES.forEach { preset ->
-                    AccentSwatchButton(
-                        color = Color(preset.argb),
-                        selected = draftAccentColor == preset.argb,
-                        label = preset.label,
-                        onClick = { draftAccentColor = preset.argb }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Color & glow intensity",
+                        style = MaterialTheme.typography.titleSmall
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (abs(draftIntensity - DEFAULT_ACCENT_INTENSITY) >= 0.01f) {
+                            TextButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    draftIntensity = DEFAULT_ACCENT_INTENSITY
+                                    onCommitAccent(draftAccentColor, DEFAULT_ACCENT_INTENSITY)
+                                }
+                            ) {
+                                Text("Reset")
+                            }
+                        }
+                        Text(
+                            text = "${(draftIntensity * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
+                Slider(
+                    value = draftIntensity,
+                    onValueChange = { raw ->
+                        val snapped = clampAccentIntensity(raw)
+                        if (abs(snapped - draftIntensity) >= 0.001f) {
+                            draftIntensity = snapped
+                            performIntensityTick()
+                            onPreviewAccent(draftAccentColor, snapped)
+                        }
+                    },
+                    onValueChangeFinished = {
+                        onCommitAccent(draftAccentColor, draftIntensity)
+                    },
+                    valueRange = MIN_ACCENT_INTENSITY..MAX_ACCENT_INTENSITY,
+                    steps = 39,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        }
 
-        BouncyPrimaryButton(
-            text = "Save",
-            enabled = draftTitle.isNotBlank() && !isBusy,
-            onClick = { onSave(draftTitle.trim(), draftAuthor.trim(), draftAccentColor) },
-            modifier = Modifier.fillMaxWidth()
-        )
+            BouncyPrimaryButton(
+                text = "Save",
+                enabled = draftTitle.isNotBlank() && !isBusy,
+                onClick = {
+                    onSave(draftTitle.trim(), draftAuthor.trim(), draftAccentColor, draftIntensity)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -1007,7 +1261,9 @@ private fun EditBookDetailsPreview() {
         id = "preview-edit",
         title = "Project Hail Mary",
         author = "Andy Weir",
-        customAccentColor = 0xFFF4C430.toInt()
+        customAccentColor = 0xFFF4C430.toInt(),
+        accentIntensity = 1.35f,
+        audioFileUri = "content://local/book.m4b"
     )
     AbcdTheme {
         Surface {
@@ -1021,10 +1277,16 @@ private fun EditBookDetailsPreview() {
                 ),
                 autoColor = Color(0xFFF4C430),
                 isBusy = false,
+                openLibraryChoices = emptyList(),
                 onPickCover = {},
-                onFetchCover = {},
-                onClearCover = {},
-                onSave = { _, _, _ -> }
+                onPasteCover = {},
+                onFetchCover = { _, _ -> },
+                onSelectOpenLibraryCover = {},
+                onDismissOpenLibraryChoices = {},
+                onResetCover = {},
+                onPreviewAccent = { _, _ -> },
+                onCommitAccent = { _, _ -> },
+                onSave = { _, _, _, _ -> }
             )
         }
     }

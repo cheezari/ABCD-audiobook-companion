@@ -247,4 +247,31 @@ class LibraryBackupTest {
         val overwriteWithIncoming = mergeImportedBooks(listOf(existing), listOf(incomingTeal))
         assertEquals(teal, overwriteWithIncoming.mergedBooks.first().customAccentColor)
     }
+
+    @Test
+    fun parseOpenLibraryCoverCandidatesDeduplicatesSkipsInvalidAndCapsCount() {
+        val json = """
+            {
+              "docs": [
+                {"title": "Dune", "author_name": ["Frank Herbert"], "cover_i": 101, "first_publish_year": 1965},
+                {"title": "Duplicate", "author_name": ["Frank Herbert"], "cover_i": 101, "first_publish_year": 1965},
+                {"title": "No Cover", "author_name": ["Nobody"]},
+                {"title": "Zero Cover", "cover_i": 0},
+                {"title": "Dune Messiah", "author_name": ["Frank Herbert"], "cover_i": 202, "first_publish_year": 1969},
+                {"title": "Children of Dune", "cover_i": 303}
+              ]
+            }
+        """.trimIndent()
+
+        val candidates = parseOpenLibraryCoverCandidates(json, maxCount = 2)
+        assertEquals(2, candidates.size)
+        assertEquals(101, candidates[0].coverId)
+        assertEquals("Dune", candidates[0].title)
+        assertEquals("Frank Herbert • 1965", candidates[0].subtitle)
+        assertEquals(202, candidates[1].coverId)
+        assertEquals("Dune Messiah", candidates[1].title)
+
+        assertEquals(emptyList<OpenLibraryCoverCandidate>(), parseOpenLibraryCoverCandidates("", maxCount = 6))
+        assertEquals(emptyList<OpenLibraryCoverCandidate>(), parseOpenLibraryCoverCandidates("not json", maxCount = 6))
+    }
 }

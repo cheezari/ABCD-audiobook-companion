@@ -108,6 +108,11 @@ data class PendingAttachExport(
     val sourceExtension: String
 )
 
+data class OpenLibraryCoverPickerState(
+    val bookId: String,
+    val candidates: List<OpenLibraryCoverCandidate>
+)
+
 data class AbcdUiState(
     val currentScreen: AppScreen,
     val appSettings: AppPreferencesState,
@@ -125,7 +130,8 @@ data class AbcdUiState(
     val availableUpdate: AppUpdateInfo? = null,
     val showUpdateSheet: Boolean = false,
     val injector: InjectorStagingState = InjectorStagingState(),
-    val pendingAttachExport: PendingAttachExport? = null
+    val pendingAttachExport: PendingAttachExport? = null,
+    val openLibraryCoverPicker: OpenLibraryCoverPickerState? = null
 ) {
     val hasDiagnostics: Boolean
         get() = lastErrorMessage.isNotBlank() || lastFfmpegLog.isNotBlank()
@@ -974,12 +980,47 @@ class AbcdAppViewModel(
         }
     }
 
-    fun updateBookMetadata(bookId: String, title: String, author: String, customAccentColor: Int?) {
+    fun previewBookAccent(bookId: String, customAccentColor: Int?, accentIntensity: Float) {
+        val clamped = clampAccentIntensity(accentIntensity)
+        _uiState.update { state ->
+            val updatedBooks = state.savedBooks.map { book ->
+                if (book.id == bookId) {
+                    book.copy(
+                        customAccentColor = customAccentColor,
+                        accentIntensity = clamped
+                    )
+                } else {
+                    book
+                }
+            }
+            state.copy(savedBooks = updatedBooks)
+        }
+    }
+
+    fun commitBookAccent(bookId: String, customAccentColor: Int?, accentIntensity: Float) {
+        val clamped = clampAccentIntensity(accentIntensity)
+        updateBook(bookId, bumpTimestamp = false) {
+            it.copy(
+                customAccentColor = customAccentColor,
+                accentIntensity = clamped
+            )
+        }
+    }
+
+    fun updateBookMetadata(
+        bookId: String,
+        title: String,
+        author: String,
+        customAccentColor: Int?,
+        accentIntensity: Float
+    ) {
+        val clamped = clampAccentIntensity(accentIntensity)
         updateBook(bookId) {
             it.copy(
                 title = title,
                 author = author,
-                customAccentColor = customAccentColor
+                customAccentColor = customAccentColor,
+                accentIntensity = clamped
             )
         }
         emitSnackbar("Updated book details.")
@@ -992,7 +1033,7 @@ class AbcdAppViewModel(
     fun handleBookCoverPicked(uri: Uri) {
         val bookId: String = savedStateHandle[STATE_PENDING_COVER_BOOK_ID] ?: return
         savedStateHandle[STATE_PENDING_COVER_BOOK_ID] = null
-        _uiState.update { it.copy(isBusy = true) }
+        _uiState.update { it.copy(isBusy = true, openLibraryCoverPicker = null) }
         viewModelScope.launch {
             try {
                 initializationDone.await()
@@ -1016,25 +1057,68 @@ class AbcdAppViewModel(
         }
     }
 
-    fun fetchBookCoverOnline(bookId: String) {
-        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return
-        if (book.title.isBlank()) {
-            emitSnackbar("Enter a book title first.", isError = true)
-            return
-        }
-        _uiState.update { it.copy(isBusy = true) }
+    fun pasteBookCoverFromClipboard(bookId: String) {
+        _uiState.update { it.copy(isBusy = true, openLibraryCoverPicker = null) }
         viewModelScope.launch {
             try {
                 initializationDone.await()
-                val fetchedPath = withContext(Dispatchers.IO) {
-                    fetchBookCoverFromOpenLibrary(getApplication(), bookId, book.title, book.author)
+                val savedPath = withContext(Dispatchers.IO) {
+                    val bytes = readImageBytesFromClipboard(getApplication()) ?: return@withContext ""
+                    saveCoverBytesToDisk(getApplication(), bookId, bytes)
                 }
-                if (fetchedPath.isNotBlank()) {
-                    updateBook(bookId) { it.copy(coverFilePath = fetchedPath) }
+                if (savedPath.isNotBlank()) {
+                    updateBook(bookId) { it.copy(coverFilePath = savedPath) }
                     refreshCacheLabelInternal()
-                    emitSnackbar("Updated cover from Open Library.")
+                    emitSnackbar("Pasted cover from clipboard.")
                 } else {
-                    emitSnackbar("No cover found on Open Library.")
+                    emitSnackbar("No image found on clipboard.")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emitSnackbar("Could not paste cover image.", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    fun fetchBookCoverOnline(bookId: String, titleOverride: String, authorOverride: String) {
+        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return
+        val queryTitle = titleOverride.trim().ifBlank { book.title.trim() }
+        val queryAuthor = authorOverride.trim().ifBlank { book.author.trim() }
+        if (queryTitle.isBlank()) {
+            emitSnackbar("Enter a book title first.", isError = true)
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, openLibraryCoverPicker = null) }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val candidates = withContext(Dispatchers.IO) {
+                    searchOpenLibraryCoverCandidates(queryTitle, queryAuthor, maxCount = 6)
+                }
+                when {
+                    candidates.isEmpty() -> {
+                        emitSnackbar("No covers found on Open Library.")
+                    }
+                    candidates.size == 1 -> {
+                        val fetchedPath = withContext(Dispatchers.IO) {
+                            downloadOpenLibraryCoverToDisk(getApplication(), bookId, candidates[0])
+                        }
+                        if (fetchedPath.isNotBlank()) {
+                            updateBook(bookId) { it.copy(coverFilePath = fetchedPath) }
+                            refreshCacheLabelInternal()
+                            emitSnackbar("Updated cover from Open Library.")
+                        } else {
+                            emitSnackbar("Could not download cover from Open Library.", isError = true)
+                        }
+                    }
+                    else -> {
+                        _uiState.update {
+                            it.copy(openLibraryCoverPicker = OpenLibraryCoverPickerState(bookId, candidates))
+                        }
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -1046,18 +1130,81 @@ class AbcdAppViewModel(
         }
     }
 
-    fun clearBookCover(bookId: String) {
-        val existingPath = _uiState.value.savedBooks.firstOrNull { it.id == bookId }?.coverFilePath.orEmpty()
-        updateBook(bookId) { it.copy(coverFilePath = "") }
+    fun selectOpenLibraryCover(bookId: String, candidate: OpenLibraryCoverCandidate) {
+        _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
-            if (existingPath.isNotBlank()) {
-                withContext(Dispatchers.IO) {
-                    File(existingPath).delete()
+            try {
+                initializationDone.await()
+                val fetchedPath = withContext(Dispatchers.IO) {
+                    downloadOpenLibraryCoverToDisk(getApplication(), bookId, candidate)
                 }
+                if (fetchedPath.isNotBlank()) {
+                    updateBook(bookId) { it.copy(coverFilePath = fetchedPath) }
+                    _uiState.update { it.copy(openLibraryCoverPicker = null) }
+                    refreshCacheLabelInternal()
+                    emitSnackbar("Updated cover from Open Library.")
+                } else {
+                    emitSnackbar("Could not download cover from Open Library.", isError = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emitSnackbar("Could not download cover from Open Library.", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
-            refreshCacheLabelInternal()
         }
-        emitSnackbar("Removed book cover.")
+    }
+
+    fun clearOpenLibraryCoverChoices() {
+        _uiState.update { it.copy(openLibraryCoverPicker = null) }
+    }
+
+    fun resetBookCover(bookId: String) {
+        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId } ?: return
+        val existingPath = book.coverFilePath
+        val audioUriString = book.audioFileUri
+        _uiState.update { it.copy(isBusy = true, openLibraryCoverPicker = null) }
+        viewModelScope.launch {
+            try {
+                initializationDone.await()
+                val restoredPath = if (!audioUriString.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val bytes = extractEmbeddedCoverBytesFromUri(getApplication(), Uri.parse(audioUriString))
+                            ?: return@withContext ""
+                        saveCoverBytesToDisk(getApplication(), bookId, bytes)
+                    }
+                } else {
+                    ""
+                }
+                if (restoredPath.isNotBlank()) {
+                    updateBook(bookId) { it.copy(coverFilePath = restoredPath) }
+                    refreshCacheLabelInternal()
+                    emitSnackbar("Restored original cover from audiobook.")
+                } else {
+                    updateBook(bookId) { it.copy(coverFilePath = "") }
+                    if (existingPath.isNotBlank()) {
+                        withContext(Dispatchers.IO) {
+                            File(existingPath).delete()
+                        }
+                    }
+                    refreshCacheLabelInternal()
+                    emitSnackbar(
+                        if (audioUriString.isNullOrBlank()) {
+                            "No linked audio file. Cleared custom cover."
+                        } else {
+                            "No embedded cover found. Cleared custom cover."
+                        }
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emitSnackbar("Could not restore embedded cover.", isError = true)
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
     }
 
     fun toggleBookRead(bookId: String, isRead: Boolean) {

@@ -247,6 +247,18 @@ suspend fun copyUriToCache(context: Context, uri: Uri, fileName: String): File =
         outFile
     }
 
+fun extractEmbeddedCoverBytesFromUri(context: Context, uri: Uri): ByteArray? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.embeddedPicture
+    } catch (_: Throwable) {
+        null
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
 suspend fun probeAudioBookMetadata(context: Context, uri: Uri): AudioBookMetadata =
     withContext(Dispatchers.IO) {
         var displayName = uri.lastPathSegment ?: "Selected Audio"

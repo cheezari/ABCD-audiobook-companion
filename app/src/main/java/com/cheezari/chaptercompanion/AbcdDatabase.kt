@@ -40,7 +40,8 @@ data class BookEntity(
     val isRead: Boolean,
     val updatedAtMillis: Long,
     val customAccentColor: Int? = null,
-    val summaryChapterOffset: Int = 0
+    val summaryChapterOffset: Int = 0,
+    val accentIntensity: Float = DEFAULT_ACCENT_INTENSITY
 )
 
 @Entity(
@@ -206,7 +207,8 @@ fun SavedBookRecord.toBookEntity(): BookEntity {
         isRead = isRead,
         updatedAtMillis = updatedAtMillis,
         customAccentColor = customAccentColor,
-        summaryChapterOffset = clampSummaryChapterOffset(summaryChapterOffset)
+        summaryChapterOffset = clampSummaryChapterOffset(summaryChapterOffset),
+        accentIntensity = clampAccentIntensity(accentIntensity)
     )
 }
 
@@ -294,7 +296,8 @@ fun toSavedBookRecord(
         syncSummariesWithPlayback = book.syncSummariesWithPlayback,
         audioFileUri = files.minByOrNull { it.orderIndex }?.uri,
         customAccentColor = book.customAccentColor,
-        summaryChapterOffset = clampSummaryChapterOffset(book.summaryChapterOffset)
+        summaryChapterOffset = clampSummaryChapterOffset(book.summaryChapterOffset),
+        accentIntensity = clampAccentIntensity(book.accentIntensity)
     )
 }
 
@@ -465,7 +468,7 @@ interface LibraryDao {
         PendingSyncEntity::class,
         ExportRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AbcdDatabase : RoomDatabase() {
@@ -488,6 +491,13 @@ abstract class AbcdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // compat: preserve existing v3 libraries when adding per-book accent intensity
+                db.execSQL("ALTER TABLE books ADD COLUMN accentIntensity REAL NOT NULL DEFAULT 1.0")
+            }
+        }
+
         @Volatile
         private var instance: AbcdDatabase? = null
 
@@ -498,7 +508,7 @@ abstract class AbcdDatabase : RoomDatabase() {
                     AbcdDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

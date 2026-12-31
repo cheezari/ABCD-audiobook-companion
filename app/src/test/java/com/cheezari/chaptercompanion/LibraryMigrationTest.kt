@@ -126,7 +126,8 @@ class LibraryMigrationTest {
             currentPositionMs = 456789L,
             highestUnlockedChapter = 0,
             syncSummariesWithPlayback = false,
-            summaryChapterOffset = -2
+            summaryChapterOffset = -2,
+            accentIntensity = 1.45f
         )
 
         val bookEntity = record.toBookEntity()
@@ -139,6 +140,7 @@ class LibraryMigrationTest {
         assertEquals(0, bookEntity.highestUnlockedChapter)
         assertFalse(bookEntity.syncSummariesWithPlayback)
         assertEquals(-2, bookEntity.summaryChapterOffset)
+        assertEquals(1.45f, bookEntity.accentIntensity, 0.001f)
         assertEquals(2, chapterEntities.size)
         assertEquals(300500L, chapterEntities[0].endMs)
         assertNull(chapterEntities[1].endMs)
@@ -167,6 +169,7 @@ class LibraryMigrationTest {
         assertEquals(record.highestUnlockedChapter, restored.highestUnlockedChapter)
         assertEquals(record.syncSummariesWithPlayback, restored.syncSummariesWithPlayback)
         assertEquals(record.summaryChapterOffset, restored.summaryChapterOffset)
+        assertEquals(record.accentIntensity, restored.accentIntensity, 0.001f)
     }
 
     @Test
@@ -182,7 +185,8 @@ class LibraryMigrationTest {
             currentPositionMs = 123456L,
             highestUnlockedChapter = 0,
             syncSummariesWithPlayback = false,
-            summaryChapterOffset = -3
+            summaryChapterOffset = -3,
+            accentIntensity = 0.65f
         )
 
         val json = portable.toJson()
@@ -191,6 +195,7 @@ class LibraryMigrationTest {
         assertEquals(0, json.getInt("highestUnlockedChapter"))
         assertFalse(json.getBoolean("syncSummariesWithPlayback"))
         assertEquals(-3, json.getInt("summaryChapterOffset"))
+        assertEquals(0.65, json.getDouble("accentIntensity"), 0.001)
         assertFalse(json.has("bookFiles"))
         assertFalse(json.has("openRouterApiKey"))
         assertFalse(json.has("hardcoverToken"))
@@ -201,6 +206,7 @@ class LibraryMigrationTest {
         assertEquals(0, roundTripped.highestUnlockedChapter)
         assertFalse(roundTripped.syncSummariesWithPlayback)
         assertEquals(-3, roundTripped.summaryChapterOffset)
+        assertEquals(0.65f, roundTripped.accentIntensity, 0.001f)
 
         val legacyV1 = JSONObject().apply {
             put("id", "v1-id")

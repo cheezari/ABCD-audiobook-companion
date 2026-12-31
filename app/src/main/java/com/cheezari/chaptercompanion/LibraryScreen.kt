@@ -203,6 +203,7 @@ fun LibraryScreen(
     libraryFilter: LibraryFilterOption,
     librarySort: LibrarySortOption,
     isBusy: Boolean,
+    openLibraryCoverPicker: OpenLibraryCoverPickerState?,
     onFilterChanged: (LibraryFilterOption) -> Unit,
     onSortChanged: (LibrarySortOption) -> Unit,
     onOpenBook: (String) -> Unit,
@@ -211,10 +212,15 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onAddFromAudiobookFile: () -> Unit,
     onAddManualBook: (title: String, author: String) -> Unit,
-    onUpdateBookMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPreviewBookAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitBookAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onUpdateBookMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
     onPickBookCover: (bookId: String) -> Unit,
-    onFetchBookCover: (bookId: String) -> Unit,
-    onClearBookCover: (bookId: String) -> Unit,
+    onPasteBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String, title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (bookId: String, candidate: OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetBookCover: (bookId: String) -> Unit,
     onRescanBookMetadata: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
     onDeleteBook: (String) -> Unit,
@@ -491,7 +497,8 @@ fun LibraryScreen(
                             ) {
                                 CoverTheme(
                                     coverAccentColor = heroCoverSeed,
-                                    enabled = matchCoverAccent
+                                    enabled = matchCoverAccent,
+                                    intensity = heroBook.accentIntensity
                                 ) {
                                     LibraryHeroCard(
                                         book = heroBook,
@@ -858,11 +865,20 @@ fun LibraryScreen(
             EditBookDetailsSheet(
                 book = target,
                 isBusy = isBusy,
+                openLibraryChoices = openLibraryCoverPicker
+                    ?.takeIf { it.bookId == target.id }
+                    ?.candidates
+                    .orEmpty(),
                 onPickCover = { onPickBookCover(target.id) },
-                onFetchCover = { onFetchBookCover(target.id) },
-                onClearCover = { onClearBookCover(target.id) },
-                onSave = { title, author, customAccentColor ->
-                    onUpdateBookMetadata(target.id, title, author, customAccentColor)
+                onPasteCover = { onPasteBookCover(target.id) },
+                onFetchCover = { title, author -> onFetchBookCover(target.id, title, author) },
+                onSelectOpenLibraryCover = { candidate -> onSelectOpenLibraryCover(target.id, candidate) },
+                onDismissOpenLibraryChoices = onDismissOpenLibraryChoices,
+                onResetCover = { onResetBookCover(target.id) },
+                onPreviewAccent = { accent, intensity -> onPreviewBookAccent(target.id, accent, intensity) },
+                onCommitAccent = { accent, intensity -> onCommitBookAccent(target.id, accent, intensity) },
+                onSave = { title, author, customAccentColor, accentIntensity ->
+                    onUpdateBookMetadata(target.id, title, author, customAccentColor, accentIntensity)
                     editingBookId = null
                 },
                 onDismiss = { editingBookId = null }
@@ -1353,6 +1369,7 @@ private fun LibraryScreenPreview() {
                 libraryFilter = LibraryFilterOption.ALL,
                 librarySort = LibrarySortOption.RECENT,
                 isBusy = false,
+                openLibraryCoverPicker = null,
                 onFilterChanged = {},
                 onSortChanged = {},
                 onOpenBook = {},
@@ -1361,10 +1378,15 @@ private fun LibraryScreenPreview() {
                 onOpenSettings = {},
                 onAddFromAudiobookFile = {},
                 onAddManualBook = { _, _ -> },
-                onUpdateBookMetadata = { _, _, _, _ -> },
+                onPreviewBookAccent = { _, _, _ -> },
+                onCommitBookAccent = { _, _, _ -> },
+                onUpdateBookMetadata = { _, _, _, _, _ -> },
                 onPickBookCover = {},
-                onFetchBookCover = {},
-                onClearBookCover = {},
+                onPasteBookCover = {},
+                onFetchBookCover = { _, _, _ -> },
+                onSelectOpenLibraryCover = { _, _ -> },
+                onDismissOpenLibraryChoices = {},
+                onResetBookCover = {},
                 onRescanBookMetadata = {},
                 onToggleBookRead = { _, _ -> },
                 onDeleteBook = {},

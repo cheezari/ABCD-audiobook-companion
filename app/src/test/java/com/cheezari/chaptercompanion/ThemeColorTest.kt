@@ -107,4 +107,27 @@ class ThemeColorTest {
         assertTrue(!picked.contains(yellowB))
         assertEquals(emptyList<Int>(), selectDistinctCoverSwatches(emptyList()))
     }
+
+    @Test
+    fun clampAccentIntensitySnapsAndHandlesBoundsAndNonFinite() {
+        assertEquals(DEFAULT_ACCENT_INTENSITY, clampAccentIntensity(Float.NaN), 0.0001f)
+        assertEquals(DEFAULT_ACCENT_INTENSITY, clampAccentIntensity(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(MIN_ACCENT_INTENSITY, clampAccentIntensity(-0.5f), 0.0001f)
+        assertEquals(MAX_ACCENT_INTENSITY, clampAccentIntensity(3.0f), 0.0001f)
+        assertEquals(1.35f, clampAccentIntensity(1.34f), 0.0001f)
+        assertEquals(1.0f, clampAccentIntensity(1.0f), 0.0001f)
+    }
+
+    @Test
+    fun applyIntensityToAccentScalesSaturationRelativeToDefault() {
+        val seed = Color(0xFF4F7CAC)
+        val baseSat = colorToHsl(seed)[1]
+        val softenedSat = colorToHsl(applyIntensityToAccent(seed, 0.0f))[1]
+        val defaultColor = applyIntensityToAccent(seed, 1.0f)
+        val boostedSat = colorToHsl(applyIntensityToAccent(seed, 2.0f))[1]
+
+        assertTrue("Expected softened saturation < base, got $softenedSat vs $baseSat", softenedSat < baseSat)
+        assertEquals(seed, defaultColor)
+        assertTrue("Expected boosted saturation > base, got $boostedSat vs $baseSat", boostedSat > baseSat)
+    }
 }

@@ -411,13 +411,46 @@ internal fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {
     return seed
 }
 
-private fun buildCalmLightScheme(rawSeed: Color): ColorScheme {
-    val seed = ensureReadableAccent(rawSeed, isDark = false)
+const val MIN_ACCENT_INTENSITY = 0.0f
+const val DEFAULT_ACCENT_INTENSITY = 1.0f
+const val MAX_ACCENT_INTENSITY = 2.0f
+
+fun clampAccentIntensity(raw: Float): Float {
+    if (!raw.isFinite()) return DEFAULT_ACCENT_INTENSITY
+    return ((raw * 20f).roundToInt() / 20f).coerceIn(MIN_ACCENT_INTENSITY, MAX_ACCENT_INTENSITY)
+}
+
+internal fun applyIntensityToAccent(seed: Color, intensity: Float): Color {
+    val clamped = clampAccentIntensity(intensity)
+    if (abs(clamped - 1f) < 0.001f) return seed
+    val r = (seed.red * 255f).roundToInt().coerceIn(0, 255)
+    val g = (seed.green * 255f).roundToInt().coerceIn(0, 255)
+    val b = (seed.blue * 255f).roundToInt().coerceIn(0, 255)
+    val argb = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    val hsl = rgbToHsl(argb)
+    val h = hsl[0]
+    val s = hsl[1]
+    val l = hsl[2]
+    val newS = if (clamped < 1f) {
+        s * (0.15f + 0.85f * clamped)
+    } else {
+        (s + (1f - s) * ((clamped - 1f) * 0.55f)).coerceAtMost(0.95f)
+    }
+    return hslToColor(h, newS, l)
+}
+
+private fun buildCalmLightScheme(
+    rawSeed: Color,
+    intensity: Float = DEFAULT_ACCENT_INTENSITY
+): ColorScheme {
+    val clampedIntensity = clampAccentIntensity(intensity)
+    val seed = ensureReadableAccent(applyIntensityToAccent(rawSeed, clampedIntensity), isDark = false)
     val onSeed = if (seed.luminance() > 0.45f) Color(0xFF1A1916) else Color(0xFFFFFFFF)
+    val blend = (0.16f * clampedIntensity).coerceIn(0.02f, 0.36f)
     val container = Color(
-        red = seed.red * 0.16f + 0.97f * 0.84f,
-        green = seed.green * 0.16f + 0.96f * 0.84f,
-        blue = seed.blue * 0.16f + 0.94f * 0.84f
+        red = seed.red * blend + 0.97f * (1f - blend),
+        green = seed.green * blend + 0.96f * (1f - blend),
+        blue = seed.blue * blend + 0.94f * (1f - blend)
     )
     return lightColorScheme(
         primary = seed,
@@ -448,13 +481,18 @@ private fun buildCalmLightScheme(rawSeed: Color): ColorScheme {
     )
 }
 
-private fun buildCalmDarkScheme(rawSeed: Color): ColorScheme {
-    val seed = ensureReadableAccent(rawSeed, isDark = true)
+private fun buildCalmDarkScheme(
+    rawSeed: Color,
+    intensity: Float = DEFAULT_ACCENT_INTENSITY
+): ColorScheme {
+    val clampedIntensity = clampAccentIntensity(intensity)
+    val seed = ensureReadableAccent(applyIntensityToAccent(rawSeed, clampedIntensity), isDark = true)
     val onSeed = if (seed.luminance() > 0.45f) Color(0xFF161513) else Color(0xFFFFFFFF)
+    val blend = (0.24f * clampedIntensity).coerceIn(0.04f, 0.48f)
     val container = Color(
-        red = seed.red * 0.24f + 0.10f * 0.76f,
-        green = seed.green * 0.24f + 0.11f * 0.76f,
-        blue = seed.blue * 0.24f + 0.13f * 0.76f
+        red = seed.red * blend + 0.10f * (1f - blend),
+        green = seed.green * blend + 0.11f * (1f - blend),
+        blue = seed.blue * blend + 0.13f * (1f - blend)
     )
     return darkColorScheme(
         primary = seed,
@@ -541,12 +579,13 @@ fun AbcdTheme(
 fun CoverTheme(
     coverAccentColor: Color?,
     enabled: Boolean,
+    intensity: Float = DEFAULT_ACCENT_INTENSITY,
     content: @Composable () -> Unit
 ) {
     val currentScheme = MaterialTheme.colorScheme
     val isDark = currentScheme.surface.luminance() < 0.5f
     val targetScheme = if (enabled && coverAccentColor != null) {
-        if (isDark) buildCalmDarkScheme(coverAccentColor) else buildCalmLightScheme(coverAccentColor)
+        if (isDark) buildCalmDarkScheme(coverAccentColor, intensity) else buildCalmLightScheme(coverAccentColor, intensity)
     } else {
         currentScheme
     }

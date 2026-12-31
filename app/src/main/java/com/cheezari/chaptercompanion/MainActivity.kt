@@ -311,6 +311,7 @@ fun ChapterDecoderApp(
                             libraryFilter = uiState.appSettings.libraryFilter,
                             librarySort = uiState.appSettings.librarySort,
                             isBusy = uiState.isBusy,
+                            openLibraryCoverPicker = uiState.openLibraryCoverPicker,
                             onFilterChanged = { filter ->
                                 viewModel.updateSettings { it.copy(libraryFilter = filter) }
                             },
@@ -326,15 +327,28 @@ fun ChapterDecoderApp(
                                 metadataPickerLauncher.launch(arrayOf("audio/*"))
                             },
                             onAddManualBook = { title, author -> viewModel.addManualBook(title, author) },
-                            onUpdateBookMetadata = { bookId, title, author, customAccentColor ->
-                                viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
+                            onPreviewBookAccent = { bookId, accent, intensity ->
+                                viewModel.previewBookAccent(bookId, accent, intensity)
+                            },
+                            onCommitBookAccent = { bookId, accent, intensity ->
+                                viewModel.commitBookAccent(bookId, accent, intensity)
+                            },
+                            onUpdateBookMetadata = { bookId, title, author, customAccentColor, accentIntensity ->
+                                viewModel.updateBookMetadata(bookId, title, author, customAccentColor, accentIntensity)
                             },
                             onPickBookCover = { bookId ->
                                 viewModel.preparePickBookCover(bookId)
                                 coverImagePickerLauncher.launch(arrayOf("image/*"))
                             },
-                            onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
-                            onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
+                            onPasteBookCover = { bookId -> viewModel.pasteBookCoverFromClipboard(bookId) },
+                            onFetchBookCover = { bookId, title, author ->
+                                viewModel.fetchBookCoverOnline(bookId, title, author)
+                            },
+                            onSelectOpenLibraryCover = { bookId, candidate ->
+                                viewModel.selectOpenLibraryCover(bookId, candidate)
+                            },
+                            onDismissOpenLibraryChoices = { viewModel.clearOpenLibraryCoverChoices() },
+                            onResetBookCover = { bookId -> viewModel.resetBookCover(bookId) },
                             onRescanBookMetadata = { bookId ->
                                 viewModel.prepareMetadataProbe(bookId)
                                 metadataPickerLauncher.launch(arrayOf("audio/*"))
@@ -359,6 +373,10 @@ fun ChapterDecoderApp(
                                 defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
                                 matchCoverAccent = uiState.appSettings.matchCoverAccent,
                                 isBusy = uiState.isBusy,
+                                openLibraryChoices = uiState.openLibraryCoverPicker
+                                    ?.takeIf { it.bookId == book.id }
+                                    ?.candidates
+                                    .orEmpty(),
                                 onBack = { viewModel.navigateBackToLibrary() },
                                 onLinkAudioFile = { bookId ->
                                     viewModel.prepareLinkAudioFile(bookId)
@@ -382,15 +400,28 @@ fun ChapterDecoderApp(
                                 onReadClipboard = { readTextFromClipboard(context) },
                                 onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
                                 onSpeedChanged = { bookId, newSpeed -> viewModel.updateBookSpeed(bookId, newSpeed) },
-                                onUpdateMetadata = { bookId, title, author, customAccentColor ->
-                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
+                                onPreviewAccent = { bookId, accent, intensity ->
+                                    viewModel.previewBookAccent(bookId, accent, intensity)
+                                },
+                                onCommitAccent = { bookId, accent, intensity ->
+                                    viewModel.commitBookAccent(bookId, accent, intensity)
+                                },
+                                onUpdateMetadata = { bookId, title, author, customAccentColor, accentIntensity ->
+                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor, accentIntensity)
                                 },
                                 onPickBookCover = { bookId ->
                                     viewModel.preparePickBookCover(bookId)
                                     coverImagePickerLauncher.launch(arrayOf("image/*"))
                                 },
-                                onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
-                                onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
+                                onPasteBookCover = { bookId -> viewModel.pasteBookCoverFromClipboard(bookId) },
+                                onFetchBookCover = { bookId, title, author ->
+                                    viewModel.fetchBookCoverOnline(bookId, title, author)
+                                },
+                                onSelectOpenLibraryCover = { bookId, candidate ->
+                                    viewModel.selectOpenLibraryCover(bookId, candidate)
+                                },
+                                onDismissOpenLibraryChoices = { viewModel.clearOpenLibraryCoverChoices() },
+                                onResetBookCover = { bookId -> viewModel.resetBookCover(bookId) },
                                 onRescanAudioMetadata = { bookId ->
                                     viewModel.prepareMetadataProbe(bookId)
                                     metadataPickerLauncher.launch(arrayOf("audio/*"))
@@ -426,6 +457,10 @@ fun ChapterDecoderApp(
                                 listeningHistory = uiState.listeningHistory,
                                 matchCoverAccent = uiState.appSettings.matchCoverAccent,
                                 isBusy = uiState.isBusy,
+                                openLibraryChoices = uiState.openLibraryCoverPicker
+                                    ?.takeIf { it.bookId == book.id }
+                                    ?.candidates
+                                    .orEmpty(),
                                 onBack = { viewModel.navigateBackToLibrary() },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
                                 onSeekTo = { positionMs, trigger -> viewModel.seekTo(positionMs, trigger) },
@@ -456,15 +491,28 @@ fun ChapterDecoderApp(
                                 },
                                 onReadClipboard = { readTextFromClipboard(context) },
                                 onBookmarkChanged = { bookId, chapter -> viewModel.updateBookBookmark(bookId, chapter) },
-                                onUpdateMetadata = { bookId, title, author, customAccentColor ->
-                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor)
+                                onPreviewAccent = { bookId, accent, intensity ->
+                                    viewModel.previewBookAccent(bookId, accent, intensity)
+                                },
+                                onCommitAccent = { bookId, accent, intensity ->
+                                    viewModel.commitBookAccent(bookId, accent, intensity)
+                                },
+                                onUpdateMetadata = { bookId, title, author, customAccentColor, accentIntensity ->
+                                    viewModel.updateBookMetadata(bookId, title, author, customAccentColor, accentIntensity)
                                 },
                                 onPickBookCover = { bookId ->
                                     viewModel.preparePickBookCover(bookId)
                                     coverImagePickerLauncher.launch(arrayOf("image/*"))
                                 },
-                                onFetchBookCover = { bookId -> viewModel.fetchBookCoverOnline(bookId) },
-                                onClearBookCover = { bookId -> viewModel.clearBookCover(bookId) },
+                                onPasteBookCover = { bookId -> viewModel.pasteBookCoverFromClipboard(bookId) },
+                                onFetchBookCover = { bookId, title, author ->
+                                    viewModel.fetchBookCoverOnline(bookId, title, author)
+                                },
+                                onSelectOpenLibraryCover = { bookId, candidate ->
+                                    viewModel.selectOpenLibraryCover(bookId, candidate)
+                                },
+                                onDismissOpenLibraryChoices = { viewModel.clearOpenLibraryCoverChoices() },
+                                onResetBookCover = { bookId -> viewModel.resetBookCover(bookId) },
                                 onRescanAudioMetadata = { bookId ->
                                     viewModel.prepareMetadataProbe(bookId)
                                     metadataPickerLauncher.launch(arrayOf("audio/*"))

@@ -277,6 +277,7 @@ internal fun PlayerBackdrop(
     coverSeed: Color?,
     matchCoverAccent: Boolean,
     verticalFocusFraction: Float,
+    intensity: Float,
     modifier: Modifier = Modifier
 ) {
     if (!matchCoverAccent || coverSeed == null) {
@@ -290,10 +291,11 @@ internal fun PlayerBackdrop(
         animationSpec = tween(durationMillis = 350),
         label = "player_backdrop_color"
     )
+    val clampedIntensity = clampAccentIntensity(intensity)
     val clampedFocus = verticalFocusFraction.coerceIn(0.08f, 0.36f)
     val intensityFactor = 0.75f + 0.25f * (clampedFocus / 0.24f).coerceIn(0f, 1f)
-    val topAlpha = (if (isDark) 0.24f else 0.22f) * intensityFactor
-    val midAlpha = (if (isDark) 0.12f else 0.10f) * intensityFactor
+    val topAlpha = ((if (isDark) 0.24f else 0.22f) * intensityFactor * clampedIntensity).coerceIn(0f, 0.55f)
+    val midAlpha = ((if (isDark) 0.12f else 0.10f) * intensityFactor * clampedIntensity).coerceIn(0f, 0.30f)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(color = colors.background)
@@ -615,6 +617,7 @@ private fun CoverArtWithGlow(
     coverSeed: Color?,
     matchCoverAccent: Boolean,
     isPlaying: Boolean,
+    intensity: Float,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -632,8 +635,10 @@ private fun CoverArtWithGlow(
         animationSpec = ExpressiveMotion.SmoothSettleSpec,
         label = "cover_play_scale"
     )
-    val outerAlpha = if (isDark) 0.42f else 0.34f
-    val midAlpha = if (isDark) 0.18f else 0.14f
+    val clampedIntensity = clampAccentIntensity(intensity)
+    val outerAlpha = ((if (isDark) 0.42f else 0.34f) * clampedIntensity).coerceIn(0f, 0.78f)
+    val midAlpha = ((if (isDark) 0.18f else 0.14f) * clampedIntensity).coerceIn(0f, 0.40f)
+    val shadowElevation = (16f * clampedIntensity.coerceAtMost(1.5f)).dp
     val coverShape = RoundedCornerShape(30.dp)
 
     Box(
@@ -661,7 +666,7 @@ private fun CoverArtWithGlow(
     ) {
         Box(
             modifier = Modifier.shadow(
-                elevation = 16.dp,
+                elevation = shadowElevation,
                 shape = coverShape,
                 ambientColor = glowColor,
                 spotColor = glowColor
@@ -901,7 +906,8 @@ internal fun PlayerScreenContent(
                         coverPath = book.coverFilePath,
                         coverSeed = coverSeed,
                         matchCoverAccent = matchCoverAccent,
-                        isPlaying = isPlaying
+                        isPlaying = isPlaying,
+                        intensity = book.accentIntensity
                     )
 
                     Column(
@@ -1718,13 +1724,15 @@ internal fun PlayerScreenContent(
     if (showChrome) {
         CoverTheme(
             coverAccentColor = coverSeed,
-            enabled = matchCoverAccent
+            enabled = matchCoverAccent,
+            intensity = book.accentIntensity
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 PlayerBackdrop(
                     coverSeed = coverSeed,
                     matchCoverAccent = matchCoverAccent,
-                    verticalFocusFraction = 0.24f
+                    verticalFocusFraction = 0.24f,
+                    intensity = book.accentIntensity
                 )
 
                 Scaffold(
@@ -1796,6 +1804,7 @@ fun UnifiedPlayerSummariesScreen(
     listeningHistory: List<ListeningEventEntity>,
     matchCoverAccent: Boolean,
     isBusy: Boolean,
+    openLibraryChoices: List<OpenLibraryCoverCandidate>,
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long, ListeningTriggerSource) -> Unit,
@@ -1810,10 +1819,15 @@ fun UnifiedPlayerSummariesScreen(
     onCopySummaryPrompt: (title: String, author: String) -> Unit,
     onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
-    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPreviewAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
     onPickBookCover: (bookId: String) -> Unit,
-    onFetchBookCover: (bookId: String) -> Unit,
-    onClearBookCover: (bookId: String) -> Unit,
+    onPasteBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String, title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (bookId: String, candidate: OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetBookCover: (bookId: String) -> Unit,
     onRescanAudioMetadata: (bookId: String) -> Unit,
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
@@ -1933,7 +1947,8 @@ fun UnifiedPlayerSummariesScreen(
 
     CoverTheme(
         coverAccentColor = coverSeed,
-        enabled = matchCoverAccent
+        enabled = matchCoverAccent,
+        intensity = book.accentIntensity
     ) {
         Box(
             modifier = modifier
@@ -1950,7 +1965,8 @@ fun UnifiedPlayerSummariesScreen(
             PlayerBackdrop(
                 coverSeed = coverSeed,
                 matchCoverAccent = matchCoverAccent,
-                verticalFocusFraction = 0.24f - 0.10f * pagerProgress
+                verticalFocusFraction = 0.24f - 0.10f * pagerProgress,
+                intensity = book.accentIntensity
             )
 
             Scaffold(
@@ -2132,6 +2148,7 @@ fun UnifiedPlayerSummariesScreen(
                             defaultListeningSpeed = settings.defaultListeningSpeed,
                             matchCoverAccent = matchCoverAccent,
                             isBusy = isBusy,
+                            openLibraryChoices = openLibraryChoices,
                             onBack = onBack,
                             onLinkAudioFile = onLinkAudioFile,
                             onSyncSummariesChanged = onSyncSummariesChanged,
@@ -2143,10 +2160,15 @@ fun UnifiedPlayerSummariesScreen(
                             onReadClipboard = onReadClipboard,
                             onBookmarkChanged = onBookmarkChanged,
                             onSpeedChanged = { _, newSpeed -> onSpeedChanged(newSpeed) },
+                            onPreviewAccent = onPreviewAccent,
+                            onCommitAccent = onCommitAccent,
                             onUpdateMetadata = onUpdateMetadata,
                             onPickBookCover = onPickBookCover,
+                            onPasteBookCover = onPasteBookCover,
                             onFetchBookCover = onFetchBookCover,
-                            onClearBookCover = onClearBookCover,
+                            onSelectOpenLibraryCover = onSelectOpenLibraryCover,
+                            onDismissOpenLibraryChoices = onDismissOpenLibraryChoices,
+                            onResetBookCover = onResetBookCover,
                             onRescanAudioMetadata = onRescanAudioMetadata,
                             onOpenChapterInjector = onOpenChapterInjector,
                             onToggleBookRead = onToggleBookRead,

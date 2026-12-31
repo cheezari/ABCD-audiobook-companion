@@ -94,6 +94,7 @@ fun BookScreen(
     defaultListeningSpeed: Float,
     matchCoverAccent: Boolean,
     isBusy: Boolean,
+    openLibraryChoices: List<OpenLibraryCoverCandidate>,
     onBack: () -> Unit,
     onLinkAudioFile: (bookId: String) -> Unit,
     onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
@@ -105,10 +106,15 @@ fun BookScreen(
     onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
     onSpeedChanged: (bookId: String, newSpeed: Float) -> Unit,
-    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPreviewAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
     onPickBookCover: (bookId: String) -> Unit,
-    onFetchBookCover: (bookId: String) -> Unit,
-    onClearBookCover: (bookId: String) -> Unit,
+    onPasteBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String, title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (bookId: String, candidate: OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetBookCover: (bookId: String) -> Unit,
     onRescanAudioMetadata: (bookId: String) -> Unit,
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
@@ -129,6 +135,7 @@ fun BookScreen(
         defaultListeningSpeed = defaultListeningSpeed,
         matchCoverAccent = matchCoverAccent,
         isBusy = isBusy,
+        openLibraryChoices = openLibraryChoices,
         onBack = onBack,
         onLinkAudioFile = onLinkAudioFile,
         onSyncSummariesChanged = onSyncSummariesChanged,
@@ -140,10 +147,15 @@ fun BookScreen(
         onReadClipboard = onReadClipboard,
         onBookmarkChanged = onBookmarkChanged,
         onSpeedChanged = onSpeedChanged,
+        onPreviewAccent = onPreviewAccent,
+        onCommitAccent = onCommitAccent,
         onUpdateMetadata = onUpdateMetadata,
         onPickBookCover = onPickBookCover,
+        onPasteBookCover = onPasteBookCover,
         onFetchBookCover = onFetchBookCover,
-        onClearBookCover = onClearBookCover,
+        onSelectOpenLibraryCover = onSelectOpenLibraryCover,
+        onDismissOpenLibraryChoices = onDismissOpenLibraryChoices,
+        onResetBookCover = onResetBookCover,
         onRescanAudioMetadata = onRescanAudioMetadata,
         onOpenChapterInjector = onOpenChapterInjector,
         onToggleBookRead = onToggleBookRead,
@@ -165,6 +177,7 @@ internal fun BookScreenContent(
     defaultListeningSpeed: Float,
     matchCoverAccent: Boolean,
     isBusy: Boolean,
+    openLibraryChoices: List<OpenLibraryCoverCandidate>,
     onBack: () -> Unit,
     onLinkAudioFile: (bookId: String) -> Unit,
     onSyncSummariesChanged: (bookId: String, enabled: Boolean) -> Unit,
@@ -176,10 +189,15 @@ internal fun BookScreenContent(
     onReadClipboard: () -> String?,
     onBookmarkChanged: (bookId: String, chapter: Int) -> Unit,
     onSpeedChanged: (bookId: String, newSpeed: Float) -> Unit,
-    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?) -> Unit,
+    onPreviewAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onCommitAccent: (bookId: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
+    onUpdateMetadata: (bookId: String, title: String, author: String, customAccentColor: Int?, accentIntensity: Float) -> Unit,
     onPickBookCover: (bookId: String) -> Unit,
-    onFetchBookCover: (bookId: String) -> Unit,
-    onClearBookCover: (bookId: String) -> Unit,
+    onPasteBookCover: (bookId: String) -> Unit,
+    onFetchBookCover: (bookId: String, title: String, author: String) -> Unit,
+    onSelectOpenLibraryCover: (bookId: String, candidate: OpenLibraryCoverCandidate) -> Unit,
+    onDismissOpenLibraryChoices: () -> Unit,
+    onResetBookCover: (bookId: String) -> Unit,
     onRescanAudioMetadata: (bookId: String) -> Unit,
     onOpenChapterInjector: (bookId: String) -> Unit,
     onToggleBookRead: (bookId: String, isRead: Boolean) -> Unit,
@@ -625,11 +643,17 @@ internal fun BookScreenContent(
             EditBookDetailsSheet(
                 book = book,
                 isBusy = isBusy,
+                openLibraryChoices = openLibraryChoices,
                 onPickCover = { onPickBookCover(book.id) },
-                onFetchCover = { onFetchBookCover(book.id) },
-                onClearCover = { onClearBookCover(book.id) },
-                onSave = { title, author, customAccentColor ->
-                    onUpdateMetadata(book.id, title, author, customAccentColor)
+                onPasteCover = { onPasteBookCover(book.id) },
+                onFetchCover = { title, author -> onFetchBookCover(book.id, title, author) },
+                onSelectOpenLibraryCover = { candidate -> onSelectOpenLibraryCover(book.id, candidate) },
+                onDismissOpenLibraryChoices = onDismissOpenLibraryChoices,
+                onResetCover = { onResetBookCover(book.id) },
+                onPreviewAccent = { accent, intensity -> onPreviewAccent(book.id, accent, intensity) },
+                onCommitAccent = { accent, intensity -> onCommitAccent(book.id, accent, intensity) },
+                onSave = { title, author, customAccentColor, accentIntensity ->
+                    onUpdateMetadata(book.id, title, author, customAccentColor, accentIntensity)
                     showEditDetailsSheet = false
                 },
                 onDismiss = { showEditDetailsSheet = false }
@@ -883,13 +907,15 @@ internal fun BookScreenContent(
     if (showChrome) {
         CoverTheme(
             coverAccentColor = coverSeed,
-            enabled = matchCoverAccent
+            enabled = matchCoverAccent,
+            intensity = book.accentIntensity
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 PlayerBackdrop(
                     coverSeed = coverSeed,
                     matchCoverAccent = matchCoverAccent,
-                    verticalFocusFraction = 0.24f
+                    verticalFocusFraction = 0.24f,
+                    intensity = book.accentIntensity
                 )
 
                 Scaffold(
@@ -1254,6 +1280,7 @@ private fun BookScreenSummariesPreview() {
                 defaultListeningSpeed = 1.0f,
                 matchCoverAccent = true,
                 isBusy = false,
+                openLibraryChoices = emptyList(),
                 onBack = {},
                 onLinkAudioFile = {},
                 onSyncSummariesChanged = { _, _ -> },
@@ -1265,10 +1292,15 @@ private fun BookScreenSummariesPreview() {
                 onReadClipboard = { null },
                 onBookmarkChanged = { _, _ -> },
                 onSpeedChanged = { _, _ -> },
-                onUpdateMetadata = { _, _, _, _ -> },
+                onPreviewAccent = { _, _, _ -> },
+                onCommitAccent = { _, _, _ -> },
+                onUpdateMetadata = { _, _, _, _, _ -> },
                 onPickBookCover = {},
-                onFetchBookCover = {},
-                onClearBookCover = {},
+                onPasteBookCover = {},
+                onFetchBookCover = { _, _, _ -> },
+                onSelectOpenLibraryCover = { _, _ -> },
+                onDismissOpenLibraryChoices = {},
+                onResetBookCover = {},
                 onRescanAudioMetadata = {},
                 onOpenChapterInjector = {},
                 onToggleBookRead = { _, _ -> },
