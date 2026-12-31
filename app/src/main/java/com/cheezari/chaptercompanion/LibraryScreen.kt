@@ -766,7 +766,11 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 ) {
-                    BookCoverThumbnail(coverPath = target.coverFilePath, size = 48.dp)
+                    BookCoverThumbnail(
+                        coverPath = target.coverFilePath,
+                        refreshKey = target.updatedAtMillis,
+                        size = 48.dp
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = target.title,
@@ -1085,7 +1089,11 @@ private fun LibraryHeroCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            BookCoverThumbnail(coverPath = book.coverFilePath, size = 96.dp)
+            BookCoverThumbnail(
+                coverPath = book.coverFilePath,
+                refreshKey = book.updatedAtMillis,
+                size = 96.dp
+            )
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.weight(1f)
@@ -1175,7 +1183,11 @@ private fun LibraryBookRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)
         ) {
-            BookCoverThumbnail(coverPath = book.coverFilePath, size = 60.dp)
+            BookCoverThumbnail(
+                coverPath = book.coverFilePath,
+                refreshKey = book.updatedAtMillis,
+                size = 60.dp
+            )
             Spacer(modifier = Modifier.width(14.dp))
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1246,11 +1258,12 @@ private fun LibraryBookRow(
 @Composable
 fun BookCoverThumbnail(
     coverPath: String,
+    refreshKey: Long,
     size: Dp,
     modifier: Modifier = Modifier
 ) {
-    // perf: decode thumbnail off the main thread so scrolling stays smooth
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, coverPath) {
+    // perf: decode thumbnail off the main thread and key by refreshKey for in-place cover updates
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, coverPath, refreshKey) {
         value = if (coverPath.isBlank()) {
             null
         } else {

@@ -244,7 +244,11 @@ internal fun BookScreenContent(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        BookCoverThumbnail(coverPath = book.coverFilePath, size = 88.dp)
+                        BookCoverThumbnail(
+                            coverPath = book.coverFilePath,
+                            refreshKey = book.updatedAtMillis,
+                            size = 88.dp
+                        )
                         Column(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.weight(1f)

@@ -614,6 +614,7 @@ private fun PlayerDragHandlePill(
 @Composable
 private fun CoverArtWithGlow(
     coverPath: String,
+    refreshKey: Long,
     coverSeed: Color?,
     matchCoverAccent: Boolean,
     isPlaying: Boolean,
@@ -674,6 +675,7 @@ private fun CoverArtWithGlow(
         ) {
             BookCoverThumbnail(
                 coverPath = coverPath,
+                refreshKey = refreshKey,
                 size = 224.dp
             )
         }
@@ -725,7 +727,11 @@ fun MiniPlayerBar(
                     .heightIn(min = 60.dp)
                     .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
             ) {
-                BookCoverThumbnail(coverPath = book.coverFilePath, size = 44.dp)
+                BookCoverThumbnail(
+                    coverPath = book.coverFilePath,
+                    refreshKey = book.updatedAtMillis,
+                    size = 44.dp
+                )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.weight(1f)
@@ -902,6 +908,7 @@ internal fun PlayerScreenContent(
 
                     CoverArtWithGlow(
                         coverPath = book.coverFilePath,
+                        refreshKey = book.updatedAtMillis,
                         coverSeed = coverSeed,
                         matchCoverAccent = matchCoverAccent,
                         isPlaying = isPlaying,

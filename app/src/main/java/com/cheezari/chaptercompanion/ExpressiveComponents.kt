@@ -858,7 +858,11 @@ internal fun EditBookDetailsContent(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                BookCoverThumbnail(coverPath = book.coverFilePath, size = 84.dp)
+                BookCoverThumbnail(
+                    coverPath = book.coverFilePath,
+                    refreshKey = book.updatedAtMillis,
+                    size = 84.dp
+                )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
