@@ -2,21 +2,21 @@
 
 ## Current backlog item
 
-`P1` — Core Media3 player and synced summaries (Phase 1). `B12` (`40567d8`), `B13` (`f88c7b3`), `B14` (`a9fdbfd`), `B15` (`489a6a9`), `B16` (`507b6eb`), and `B17` (`877a758`) are implemented on `feat/phase-1-core-player`, ready for `v1.2.0-beta.3`.
+`P1` — Core Media3 player and synced summaries (Phase 1). `B12`–`B17` and the full council review (`372cdaa`, `01c1b9e`, `ebcfb6b`) are complete on `feat/phase-1-core-player`, released as `v1.2.0-beta.3`.
 
 ## Branch
 
-- `feat/phase-1-core-player` (local ahead of `origin` with `B14`–`B17` and wrap-up commits; only `main` and `feat/phase-1-core-player` exist locally and on GitHub).
+- `feat/phase-1-core-player` (pushed with `v1.2.0-beta.3`; only `main` and `feat/phase-1-core-player` exist locally and on GitHub).
 - Stable `v1.1.4` is live on `main` (release workflow `52769939751` succeeded).
 
 ## Last checks
 
-- `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (`141/141` unit tests, `0` failures, `0` errors).
-- `python3 scripts/check_comment_reasons.py --staged` passed for `B14`–`B17`.
-- Light and Dark Compose previews rendered and inspected in **Android Compose Preview** for `PlayerScreenYellowCoverPreview`, `BookScreenSummariesPreview`, `SummarySyncSheetPreview`, `EditBookDetailsPreview`, `SettingsScreenPreview`, `SummariesSettingsIslandPreview`, and `OpenRouterHelpDialogPreview`.
-- Screened `README.md` and the GitHub description; confirmed `.git/council.md` does not exist.
+- Full council review completed (Rounds 1–2 + **Simplicity**); `0` open High or Medium rows remain in `.git/council.md`.
+- `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (`140/140` unit tests, `0` failures, `0` errors).
+- `python3 scripts/check_comment_reasons.py --staged` passed on all council fix commits.
+- Light and Dark Compose previews rendered and inspected in **Android Compose Preview** (all 18 images, including updated `PlayerScreenYellowCoverPreview`).
 
 ## Exact next step
 
-1. Push `feat/phase-1-core-player` to `origin`.
-2. Run `council` review (or tag `v1.2.0-beta.3`) and test `B12`–`B17` on Pixel 8 Pro before merging into `main`.
+1. Test `v1.2.0-beta.3` (`B12`–`B17` and council fixes) on Pixel 8 Pro.
+2. Confirm the signed release R8 APK works, then merge `feat/phase-1-core-player` into `main` and publish stable `v1.2.0`.
