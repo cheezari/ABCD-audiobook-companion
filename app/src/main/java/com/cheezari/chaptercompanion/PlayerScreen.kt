@@ -372,6 +372,7 @@ fun MiniPlayerBar(
         0f
     }
     val isPlaying = isActiveBook && playback.isPlaying
+    val miniBarInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
 
     Surface(
@@ -382,7 +383,8 @@ fun MiniPlayerBar(
         shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenPlayer)
+            .bouncyPress(interactionSource = miniBarInteraction, pressedScale = 0.98f)
+            .clickable(interactionSource = miniBarInteraction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpenPlayer)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -577,7 +579,7 @@ internal fun PlayerScreenContent(
                     TopAppBar(
                         title = {},
                         navigationIcon = {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = onBack,
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -588,7 +590,7 @@ internal fun PlayerScreenContent(
                             }
                         },
                         actions = {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = {
                                     performPlayerHaptic(view, PlayerHapticKind.SUBTLE_TAP)
                                     onOpenChapterInjector()

@@ -348,6 +348,12 @@ interface LibraryDao {
     @Query("SELECT * FROM listening_events WHERE bookId = :bookId ORDER BY timestampMs DESC LIMIT :limit")
     suspend fun getListeningEventsForBook(bookId: String, limit: Int): List<ListeningEventEntity>
 
+    @Query("SELECT bookId FROM listening_events WHERE eventType = :eventType ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun getMostRecentlyPlayedBookId(eventType: String = ListeningEventType.PLAY.name): String?
+
+    @Query("SELECT bookId FROM listening_events WHERE eventType = :eventType ORDER BY timestampMs DESC LIMIT 1")
+    fun observeMostRecentlyPlayedBookId(eventType: String = ListeningEventType.PLAY.name): Flow<String?>
+
     @Query(
         """
         UPDATE books

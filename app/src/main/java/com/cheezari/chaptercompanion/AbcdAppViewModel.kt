@@ -112,6 +112,7 @@ data class AbcdUiState(
     val currentScreen: AppScreen,
     val appSettings: AppPreferencesState,
     val savedBooks: List<SavedBookRecord> = emptyList(),
+    val lastPlayedBookId: String? = null,
     val listeningHistory: List<ListeningEventEntity> = emptyList(),
     val hasLoadedBooks: Boolean = false,
     val cacheSizeLabel: String = "0.0 MB",
@@ -310,6 +311,24 @@ internal fun mergeEditOntoFreshPlaybackColumns(
     )
 }
 
+internal fun resolveCurrentBookId(
+    activePlaybackBookId: String?,
+    lastPlayedBookId: String?,
+    books: List<SavedBookRecord>
+): String? {
+    if (activePlaybackBookId != null &&
+        books.any { it.id == activePlaybackBookId && !it.isRead && it.audioState == AUDIO_STATE_PLAYABLE }
+    ) {
+        return activePlaybackBookId
+    }
+    if (lastPlayedBookId != null &&
+        books.any { it.id == lastPlayedBookId && !it.isRead && it.audioState == AUDIO_STATE_PLAYABLE }
+    ) {
+        return lastPlayedBookId
+    }
+    return null
+}
+
 internal fun resolveRestoredScreen(
     screen: AppScreen,
     loadedBooks: List<SavedBookRecord>
@@ -389,6 +408,7 @@ class AbcdAppViewModel(
                 val initialInjector = _uiState.value.injector
                 val migrationOutcome = repository.migrateLegacyJsonIfNeeded()
                 val books = repository.loadAllBooks()
+                val lastPlayedId = repository.getMostRecentlyPlayedBookId()
                 val (inputExists, outputExists, cacheLabel) = withContext(Dispatchers.IO) {
                     val hasInput = initialInjector.stagedInputPath?.let { File(it).isFile } == true
                     val hasOutput = initialInjector.stagedOutputPath?.let { File(it).isFile } == true
@@ -435,6 +455,7 @@ class AbcdAppViewModel(
                     state.copy(
                         currentScreen = nextScreen,
                         savedBooks = books,
+                        lastPlayedBookId = lastPlayedId,
                         hasLoadedBooks = true,
                         cacheSizeLabel = cacheLabel,
                         injector = nextInjector
@@ -450,9 +471,11 @@ class AbcdAppViewModel(
                 initializationDone.complete(Unit)
             }
             launch {
-                // order: wait for service sync so restoration never clobbers a live playing book
-                playbackController.isConnected.first { it }
-                ensureRestoredPlayerLoaded()
+                repository.observeMostRecentlyPlayedBookId()
+                    .distinctUntilChanged()
+                    .collect { playedBookId ->
+                        _uiState.update { state -> state.copy(lastPlayedBookId = playedBookId) }
+                    }
             }
             // order: observe Room only after startup migration completes so legacy rows never flicker before migration
             repository.observeAllBooks()
@@ -477,49 +500,11 @@ class AbcdAppViewModel(
     }
 
     fun openPlayer(bookId: String) {
-        val book = _uiState.value.savedBooks.firstOrNull { it.id == bookId }
-        if (book != null &&
-            book.audioState == AUDIO_STATE_PLAYABLE &&
-            playbackController.state.value.activeBookId != bookId
-        ) {
-            val effectiveSpeed = resolveEffectiveSpeed(
-                book.listeningSpeedOverride,
-                _uiState.value.appSettings.defaultListeningSpeed
-            )
-            playbackController.loadAndPlay(
-                book = book,
-                startPositionMs = book.currentPositionMs,
-                speed = effectiveSpeed,
-                autoPlay = false
-            )
-        }
         _uiState.update { state ->
             state.copy(listeningHistory = state.listeningHistory.filter { it.bookId == bookId })
         }
         refreshListeningHistory(bookId)
         setScreen(AppScreen.Player(bookId))
-    }
-
-    private fun ensureRestoredPlayerLoaded() {
-        val playerScreen = _uiState.value.currentScreen as? AppScreen.Player ?: return
-        val book = _uiState.value.savedBooks.firstOrNull { it.id == playerScreen.bookId } ?: return
-        val playbackSnapshot = playbackController.state.value
-        if (book.audioState != AUDIO_STATE_PLAYABLE ||
-            playbackSnapshot.activeBookId == book.id ||
-            playbackSnapshot.missingAudioBookId == book.id
-        ) {
-            return
-        }
-        val effectiveSpeed = resolveEffectiveSpeed(
-            book.listeningSpeedOverride,
-            _uiState.value.appSettings.defaultListeningSpeed
-        )
-        playbackController.loadAndPlay(
-            book = book,
-            startPositionMs = book.currentPositionMs,
-            speed = effectiveSpeed,
-            autoPlay = false
-        )
     }
 
     fun refreshListeningHistory(bookId: String) {
@@ -567,6 +552,35 @@ class AbcdAppViewModel(
         val currentScreen = _uiState.value.currentScreen
         val activeBookId = playbackController.state.value.activeBookId
         if (currentScreen is AppScreen.Player && activeBookId != currentScreen.bookId) {
+            val targetBookId = currentScreen.bookId
+            val safePosMs = positionMs.coerceAtLeast(0L)
+            var persistedBook: SavedBookRecord? = null
+            _uiState.update { state ->
+                val existing = state.savedBooks.firstOrNull { it.id == targetBookId } ?: return@update state
+                val nextChapter = resolveChapterIndexForPosition(existing.chapters, safePosMs)
+                // product: seeking a browsed book before Play preserves the previous hero book and unlock state
+                val updated = existing.copy(
+                    currentPositionMs = safePosMs,
+                    lastListenedChapter = nextChapter
+                )
+                persistedBook = updated
+                state.copy(
+                    savedBooks = state.savedBooks.map { if (it.id == targetBookId) updated else it }
+                )
+            }
+            val toPersist = persistedBook ?: return
+            viewModelScope.launch {
+                initializationDone.await()
+                bookMutationMutex.withLock {
+                    repository.updatePlaybackProgress(
+                        bookId = toPersist.id,
+                        currentPositionMs = toPersist.currentPositionMs,
+                        lastListenedChapter = toPersist.lastListenedChapter,
+                        highestUnlockedChapter = toPersist.highestUnlockedChapter,
+                        updatedAtMillis = toPersist.updatedAtMillis
+                    )
+                }
+            }
             return
         }
         playbackController.seekTo(positionMs, trigger)

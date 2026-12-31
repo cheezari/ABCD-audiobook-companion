@@ -141,7 +141,7 @@ fun SettingsScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(
+                        BouncyIconButton(
                             onClick = onBack,
                             modifier = Modifier.size(48.dp)
                         ) {

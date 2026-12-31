@@ -336,4 +336,52 @@ class AbcdAppViewModelTest {
         assertNull(transition.injector.stagedInputPath)
         assertTrue(transition.shouldDeleteStagedCache)
     }
+
+    @Test
+    fun resolveCurrentBookIdPrefersLivePlaybackThenLastPlayedAndSkipsReadOrSummaryOnly() {
+        val playableA = SavedBookRecord(id = "a", title = "A", author = "Auth", audioState = AUDIO_STATE_PLAYABLE)
+        val playableB = SavedBookRecord(id = "b", title = "B", author = "Auth", audioState = AUDIO_STATE_PLAYABLE)
+        val readC = SavedBookRecord(id = "c", title = "C", author = "Auth", audioState = AUDIO_STATE_PLAYABLE, isRead = true)
+        val summaryD = SavedBookRecord(id = "d", title = "D", author = "Auth", audioState = AUDIO_STATE_SUMMARY_ONLY)
+        val books = listOf(playableA, playableB, readC, summaryD)
+
+        assertEquals("a", resolveCurrentBookId(activePlaybackBookId = "a", lastPlayedBookId = "b", books = books))
+        assertEquals("b", resolveCurrentBookId(activePlaybackBookId = null, lastPlayedBookId = "b", books = books))
+        assertEquals("b", resolveCurrentBookId(activePlaybackBookId = "c", lastPlayedBookId = "b", books = books))
+        assertEquals("b", resolveCurrentBookId(activePlaybackBookId = "d", lastPlayedBookId = "b", books = books))
+        assertNull(resolveCurrentBookId(activePlaybackBookId = "c", lastPlayedBookId = "d", books = books))
+        assertNull(resolveCurrentBookId(activePlaybackBookId = null, lastPlayedBookId = "missing", books = books))
+    }
+
+    @Test
+    fun resolveScreenTransitionCoversPlayerOpenCloseAndHorizontalDepths() {
+        assertEquals(
+            ScreenTransitionKind.PLAYER_OPEN,
+            resolveScreenTransition(AppScreen.Library, AppScreen.Player("b1"))
+        )
+        assertEquals(
+            ScreenTransitionKind.PLAYER_CLOSE,
+            resolveScreenTransition(AppScreen.Player("b1"), AppScreen.Library)
+        )
+        assertEquals(
+            ScreenTransitionKind.FORWARD_HORIZONTAL,
+            resolveScreenTransition(AppScreen.Library, AppScreen.Book("b1"))
+        )
+        assertEquals(
+            ScreenTransitionKind.FORWARD_HORIZONTAL,
+            resolveScreenTransition(AppScreen.Player("b1"), AppScreen.ChapterInjector("b1"))
+        )
+        assertEquals(
+            ScreenTransitionKind.BACKWARD_HORIZONTAL,
+            resolveScreenTransition(AppScreen.ChapterInjector("b1"), AppScreen.Player("b1"))
+        )
+        assertEquals(
+            ScreenTransitionKind.BACKWARD_HORIZONTAL,
+            resolveScreenTransition(AppScreen.Settings, AppScreen.Library)
+        )
+        assertEquals(
+            ScreenTransitionKind.CROSSFADE,
+            resolveScreenTransition(AppScreen.Book("b1"), AppScreen.Player("b1"))
+        )
+    }
 }

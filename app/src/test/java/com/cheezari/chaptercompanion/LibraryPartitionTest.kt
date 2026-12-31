@@ -185,4 +185,40 @@ class LibraryPartitionTest {
         assertEquals(emptyList<String>(), readMatch.savedSummaryBooks.map { it.id })
         assertEquals(listOf("e"), readMatch.readBooks.map { it.id })
     }
+
+    @Test
+    fun partitionLibraryBooksPrefersCurrentBookIdOverMoreRecentlyEditedBook() {
+        val result = partitionLibraryBooks(
+            books = allBooks,
+            query = "",
+            filter = LibraryFilterOption.ALL,
+            sort = LibrarySortOption.RECENT,
+            currentBookId = "b"
+        )
+        assertEquals("b", result.heroBook?.id)
+        assertEquals(listOf("a"), result.playableBooks.map { it.id })
+        assertEquals(listOf("c"), result.savedSummaryBooks.map { it.id })
+        assertEquals(listOf("d", "e"), result.readBooks.map { it.id })
+    }
+
+    @Test
+    fun partitionLibraryBooksFallsBackWhenCurrentBookIdIsReadOrMissing() {
+        val readTarget = partitionLibraryBooks(
+            books = allBooks,
+            query = "",
+            filter = LibraryFilterOption.ALL,
+            sort = LibrarySortOption.RECENT,
+            currentBookId = "d"
+        )
+        assertEquals("a", readTarget.heroBook?.id)
+
+        val missingTarget = partitionLibraryBooks(
+            books = allBooks,
+            query = "",
+            filter = LibraryFilterOption.ALL,
+            sort = LibrarySortOption.RECENT,
+            currentBookId = "unknown"
+        )
+        assertEquals("a", missingTarget.heroBook?.id)
+    }
 }

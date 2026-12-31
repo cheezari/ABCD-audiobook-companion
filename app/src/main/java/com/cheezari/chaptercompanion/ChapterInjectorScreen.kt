@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -561,7 +562,7 @@ internal fun ChapterInjectorScreenContent(
                     )
                 },
                 navigationIcon = {
-                    IconButton(
+                    BouncyIconButton(
                         onClick = onBack,
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -669,12 +670,15 @@ internal fun ChapterInjectorScreenContent(
                             )
 
                             if (hasOpenRouterApiKey) {
+                                val aiEstimateInteraction = remember { MutableInteractionSource() }
                                 FilledTonalButton(
                                     onClick = onLookupExpectedChapterCount,
                                     enabled = !busy && !isLookingUpChapterCount && bookTitle.isNotBlank(),
+                                    interactionSource = aiEstimateInteraction,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = aiEstimateInteraction)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
@@ -840,10 +844,14 @@ internal fun ChapterInjectorScreenContent(
                                         maxLines = 1
                                     )
                                 }
+                                val previewPlayInteraction = remember { MutableInteractionSource() }
                                 FilledTonalIconButton(
                                     onClick = { togglePreviewPlayPause() },
                                     enabled = previewPlayer != null && !busy,
-                                    modifier = Modifier.size(48.dp)
+                                    interactionSource = previewPlayInteraction,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .bouncyPress(interactionSource = previewPlayInteraction, pressedScale = 0.88f)
                                 ) {
                                     Icon(
                                         imageVector = if (isPreviewPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -867,10 +875,14 @@ internal fun ChapterInjectorScreenContent(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                val addBreakInteraction = remember { MutableInteractionSource() }
                                 OutlinedButton(
                                     onClick = { addBreakAtCurrentPosition() },
                                     enabled = !busy,
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    interactionSource = addBreakInteraction,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = addBreakInteraction)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.BookmarkAdd,
@@ -1024,7 +1036,7 @@ internal fun ChapterInjectorScreenContent(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(
+                                BouncyIconButton(
                                     onClick = {
                                         editingPause = pauses.firstOrNull { it.id == activeFlag.id }
                                     },
@@ -1043,12 +1055,15 @@ internal fun ChapterInjectorScreenContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                val prevFlagInteraction = remember { MutableInteractionSource() }
                                 OutlinedButton(
                                     onClick = { selectFlagAt(reviewState.activeIndex - 1) },
                                     enabled = !busy && reviewState.activeIndex > 0,
+                                    interactionSource = prevFlagInteraction,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = prevFlagInteraction)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.SkipPrevious,
@@ -1057,12 +1072,15 @@ internal fun ChapterInjectorScreenContent(
                                     )
                                     Text("Prev Flag", modifier = Modifier.padding(start = 4.dp))
                                 }
+                                val nextFlagInteraction = remember { MutableInteractionSource() }
                                 OutlinedButton(
                                     onClick = { selectFlagAt(reviewState.activeIndex + 1) },
                                     enabled = !busy && reviewState.activeIndex < reviewState.flags.lastIndex,
+                                    interactionSource = nextFlagInteraction,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = nextFlagInteraction)
                                 ) {
                                     Text("Next Flag", modifier = Modifier.padding(end = 4.dp))
                                     Icon(
@@ -1078,10 +1096,14 @@ internal fun ChapterInjectorScreenContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                val minusInteraction = remember { MutableInteractionSource() }
                                 FilledTonalButton(
                                     onClick = { nudgeCurrentFlag(-1.0) },
                                     enabled = !busy,
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    interactionSource = minusInteraction,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = minusInteraction)
                                 ) {
                                     Text("-1s", style = MaterialTheme.typography.labelLarge.tabular())
                                 }
@@ -1091,10 +1113,14 @@ internal fun ChapterInjectorScreenContent(
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.weight(1f)
                                 )
+                                val plusInteraction = remember { MutableInteractionSource() }
                                 FilledTonalButton(
                                     onClick = { nudgeCurrentFlag(1.0) },
                                     enabled = !busy,
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    interactionSource = plusInteraction,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = plusInteraction)
                                 ) {
                                     Text("+1s", style = MaterialTheme.typography.labelLarge.tabular())
                                 }
@@ -1104,12 +1130,15 @@ internal fun ChapterInjectorScreenContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                val rejectInteraction = remember { MutableInteractionSource() }
                                 OutlinedButton(
                                     onClick = { applyReviewDecision(approved = false) },
                                     enabled = !busy,
+                                    interactionSource = rejectInteraction,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .bouncyPress(interactionSource = rejectInteraction)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,

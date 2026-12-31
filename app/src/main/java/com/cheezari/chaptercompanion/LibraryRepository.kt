@@ -205,6 +205,12 @@ class LibraryRepository(
         dao.getListeningEventsForBook(bookId, limit.coerceAtLeast(0))
     }
 
+    suspend fun getMostRecentlyPlayedBookId(): String? = withContext(Dispatchers.IO) {
+        dao.getMostRecentlyPlayedBookId()
+    }
+
+    fun observeMostRecentlyPlayedBookId(): Flow<String?> = dao.observeMostRecentlyPlayedBookId()
+
     suspend fun updatePlaybackProgress(
         bookId: String,
         currentPositionMs: Long,

@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -201,14 +203,21 @@ fun IslandRow(
     }
 ) {
     val alpha = if (enabled) 1f else 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
+            .bouncyPress(interactionSource = interactionSource, pressedScale = 0.98f)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .heightIn(min = 68.dp)
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
@@ -245,16 +254,20 @@ fun IslandSwitchRow(
     modifier: Modifier = Modifier,
     summary: (@Composable () -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
+            .bouncyPress(interactionSource = interactionSource, pressedScale = 0.98f)
             .clip(RoundedCornerShape(18.dp))
             .toggleable(
                 value = checked,
                 role = Role.Switch,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 onValueChange = onCheckedChange
             )
             .heightIn(min = 68.dp)
@@ -319,6 +332,24 @@ fun ShapedBadge(
             content()
         }
     }
+}
+
+@Composable
+fun BouncyIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.88f,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        modifier = modifier.bouncyPress(interactionSource = interactionSource, pressedScale = pressedScale),
+        content = content
+    )
 }
 
 @Composable
@@ -632,10 +663,14 @@ fun ListeningSpeedSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val decreaseInteraction = remember { MutableInteractionSource() }
                 FilledTonalIconButton(
                     onClick = { onSpeedChange(snapListeningSpeed(snapped - LISTENING_SPEED_STEP)) },
                     enabled = snapped > MIN_LISTENING_SPEED,
-                    modifier = Modifier.size(48.dp)
+                    interactionSource = decreaseInteraction,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .bouncyPress(interactionSource = decreaseInteraction, pressedScale = 0.88f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Remove,
@@ -654,10 +689,14 @@ fun ListeningSpeedSheet(
                         .semantics { stateDescription = speedLabel }
                 )
 
+                val increaseInteraction = remember { MutableInteractionSource() }
                 FilledTonalIconButton(
                     onClick = { onSpeedChange(snapListeningSpeed(snapped + LISTENING_SPEED_STEP)) },
                     enabled = snapped < MAX_LISTENING_SPEED,
-                    modifier = Modifier.size(48.dp)
+                    interactionSource = increaseInteraction,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .bouncyPress(interactionSource = increaseInteraction, pressedScale = 0.88f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -778,12 +817,15 @@ internal fun EditBookDetailsContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                val pickInteraction = remember { MutableInteractionSource() }
                 FilledTonalButton(
                     onClick = onPickCover,
                     enabled = !isBusy,
+                    interactionSource = pickInteraction,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 44.dp)
+                        .bouncyPress(interactionSource = pickInteraction)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Image,
@@ -797,19 +839,27 @@ internal fun EditBookDetailsContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val fetchInteraction = remember { MutableInteractionSource() }
                     OutlinedButton(
                         onClick = onFetchCover,
                         enabled = !isBusy && draftTitle.isNotBlank(),
+                        interactionSource = fetchInteraction,
                         contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.heightIn(min = 40.dp)
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .bouncyPress(interactionSource = fetchInteraction)
                     ) {
                         Text("Open Library", maxLines = 1)
                     }
                     if (book.coverFilePath.isNotBlank()) {
+                        val removeInteraction = remember { MutableInteractionSource() }
                         TextButton(
                             onClick = onClearCover,
                             enabled = !isBusy,
-                            modifier = Modifier.heightIn(min = 40.dp)
+                            interactionSource = removeInteraction,
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .bouncyPress(interactionSource = removeInteraction)
                         ) {
                             Text("Remove", maxLines = 1)
                         }

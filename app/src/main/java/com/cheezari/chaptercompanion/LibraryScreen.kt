@@ -1,11 +1,20 @@
 package com.cheezari.chaptercompanion
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -112,7 +121,8 @@ fun partitionLibraryBooks(
     books: List<SavedBookRecord>,
     query: String,
     filter: LibraryFilterOption,
-    sort: LibrarySortOption
+    sort: LibrarySortOption,
+    currentBookId: String? = null
 ): LibraryPartition {
     val normalized = query.trim().lowercase(Locale.ROOT)
     val matched = if (normalized.isEmpty()) {
@@ -141,7 +151,9 @@ fun partitionLibraryBooks(
     val read = sorted.filter { it.isRead }
 
     val heroBook = if (normalized.isEmpty() && filter == LibraryFilterOption.ALL) {
-        unreadPlayable.maxByOrNull { it.updatedAtMillis } ?: unreadSummaries.maxByOrNull { it.updatedAtMillis }
+        currentBookId?.let { id -> unreadPlayable.firstOrNull { it.id == id } }
+            ?: unreadPlayable.maxByOrNull { it.updatedAtMillis }
+            ?: unreadSummaries.maxByOrNull { it.updatedAtMillis }
     } else {
         null
     }
@@ -185,6 +197,7 @@ internal fun resolveLibraryAudioStatusLabel(book: SavedBookRecord): String? {
 @Composable
 fun LibraryScreen(
     books: List<SavedBookRecord>,
+    currentBookId: String?,
     defaultListeningSpeed: Float,
     matchCoverAccent: Boolean,
     libraryFilter: LibraryFilterOption,
@@ -220,12 +233,13 @@ fun LibraryScreen(
     var confirmDeleteBook by remember { mutableStateOf<SavedBookRecord?>(null) }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    val partition = remember(books, searchQuery, libraryFilter, librarySort) {
+    val partition = remember(books, searchQuery, libraryFilter, librarySort, currentBookId) {
         partitionLibraryBooks(
             books = books,
             query = searchQuery,
             filter = libraryFilter,
-            sort = librarySort
+            sort = librarySort,
+            currentBookId = currentBookId
         )
     }
     val heroBook = partition.heroBook
@@ -252,50 +266,60 @@ fun LibraryScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 if (books.isNotEmpty() || searchActive) {
-                    if (searchActive) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search books") },
-                            singleLine = true,
-                            shape = CircleShape,
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null)
-                            },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        searchQuery = ""
-                                        searchActive = false
+                    AnimatedContent(
+                        targetState = searchActive,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.97f)) togetherWith
+                                (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.97f))
+                        },
+                        label = "library_search_toggle",
+                        modifier = Modifier.weight(1f)
+                    ) { isSearching ->
+                        if (isSearching) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search books") },
+                                singleLine = true,
+                                shape = CircleShape,
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    BouncyIconButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            searchActive = false
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Close search")
                                     }
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Close search")
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Surface(
-                            onClick = { searchActive = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 16.dp)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Surface(
+                                onClick = { searchActive = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
                             ) {
-                                Icon(Icons.Rounded.Search, contentDescription = null)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "Search books",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Search books",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -309,7 +333,7 @@ fun LibraryScreen(
                     )
                 }
 
-                IconButton(
+                BouncyIconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.size(48.dp)
                 ) {
@@ -321,6 +345,7 @@ fun LibraryScreen(
             }
         },
         floatingActionButton = {
+            val fabInteraction = remember { MutableInteractionSource() }
             ExtendedFloatingActionButton(
                 onClick = {
                     showManualForm = false
@@ -328,8 +353,10 @@ fun LibraryScreen(
                     manualAuthor = ""
                     showAddSheet = true
                 },
+                interactionSource = fabInteraction,
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Add") }
+                text = { Text("Add") },
+                modifier = Modifier.bouncyPress(interactionSource = fabInteraction, pressedScale = 0.92f)
             )
         }
     ) { innerPadding ->
@@ -455,31 +482,33 @@ fun LibraryScreen(
 
                 if (heroBook != null) {
                     item(key = "hero_${heroBook.id}") {
-                        SwipeableLibraryItem(
-                            book = heroBook,
-                            shape = RoundedCornerShape(28.dp),
-                            onToggleRead = { onToggleBookRead(heroBook.id, true) },
-                            onRequestDelete = { confirmDeleteBook = heroBook }
-                        ) {
-                            CoverTheme(
-                                coverAccentColor = heroCoverSeed,
-                                enabled = matchCoverAccent
+                        Box(modifier = Modifier.animateItem()) {
+                            SwipeableLibraryItem(
+                                book = heroBook,
+                                shape = RoundedCornerShape(28.dp),
+                                onToggleRead = { onToggleBookRead(heroBook.id, true) },
+                                onRequestDelete = { confirmDeleteBook = heroBook }
                             ) {
-                                LibraryHeroCard(
-                                    book = heroBook,
-                                    effectiveSpeed = resolveEffectiveSpeed(
-                                        heroBook.listeningSpeedOverride,
-                                        defaultListeningSpeed
-                                    ),
-                                    onClick = {
-                                        if (heroBook.audioState == AUDIO_STATE_PLAYABLE) {
-                                            onPlayBook(heroBook.id)
-                                        } else {
-                                            onOpenBook(heroBook.id)
-                                        }
-                                    },
-                                    onLongClick = { actionBook = heroBook }
-                                )
+                                CoverTheme(
+                                    coverAccentColor = heroCoverSeed,
+                                    enabled = matchCoverAccent
+                                ) {
+                                    LibraryHeroCard(
+                                        book = heroBook,
+                                        effectiveSpeed = resolveEffectiveSpeed(
+                                            heroBook.listeningSpeedOverride,
+                                            defaultListeningSpeed
+                                        ),
+                                        onClick = {
+                                            if (heroBook.audioState == AUDIO_STATE_PLAYABLE) {
+                                                onPlayBook(heroBook.id)
+                                            } else {
+                                                onOpenBook(heroBook.id)
+                                            }
+                                        },
+                                        onLongClick = { actionBook = heroBook }
+                                    )
+                                }
                             }
                         }
                     }
@@ -492,13 +521,17 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
+                                .animateItem()
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .semantics { heading() }
                         )
                     }
 
                     item(key = "books_group") {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.animateItem()
+                        ) {
                             partition.playableBooks.forEachIndexed { index, book ->
                                 val shape = segmentedShape(index = index, count = partition.playableBooks.size)
                                 SwipeableLibraryItem(
@@ -531,13 +564,17 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
+                                .animateItem()
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .semantics { heading() }
                         )
                     }
 
                     item(key = "summaries_group") {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.animateItem()
+                        ) {
                             partition.savedSummaryBooks.forEachIndexed { index, book ->
                                 val shape = segmentedShape(index = index, count = partition.savedSummaryBooks.size)
                                 SwipeableLibraryItem(
@@ -570,13 +607,17 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
+                                .animateItem()
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .semantics { heading() }
                         )
                     }
 
                     item(key = "read_group") {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.animateItem()
+                        ) {
                             partition.readBooks.forEachIndexed { index, book ->
                                 val shape = segmentedShape(index = index, count = partition.readBooks.size)
                                 SwipeableLibraryItem(
@@ -614,7 +655,9 @@ fun LibraryScreen(
                             text = if (searchQuery.isNotBlank()) "No matching books found." else "No books in this view.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                            modifier = Modifier
+                                .animateItem()
+                                .padding(16.dp)
                         )
                     }
                 }
@@ -998,9 +1041,11 @@ private fun LibraryHeroCard(
         resolveLibraryAudioStatusLabel(book)
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .bouncyPress(interactionSource = interactionSource, pressedScale = 0.975f)
             .clip(RoundedCornerShape(28.dp))
             .background(colors.surfaceContainerHigh)
             .background(
@@ -1012,6 +1057,8 @@ private fun LibraryHeroCard(
                 )
             )
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
@@ -1087,6 +1134,7 @@ private fun LibraryBookRow(
         resolveLibraryAudioStatusLabel(book)
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = shape,
         color = if (book.isRead) {
@@ -1097,8 +1145,11 @@ private fun LibraryBookRow(
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
+            .bouncyPress(interactionSource = interactionSource, pressedScale = 0.975f)
             .clip(shape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
@@ -1162,7 +1213,7 @@ private fun LibraryBookRow(
                     )
                 }
             }
-            IconButton(
+            BouncyIconButton(
                 onClick = onMoreClick,
                 modifier = Modifier.size(48.dp)
             ) {
@@ -1296,6 +1347,7 @@ private fun LibraryScreenPreview() {
         Surface {
             LibraryScreen(
                 books = sampleBooks,
+                currentBookId = "hero",
                 defaultListeningSpeed = 1.25f,
                 matchCoverAccent = true,
                 libraryFilter = LibraryFilterOption.ALL,

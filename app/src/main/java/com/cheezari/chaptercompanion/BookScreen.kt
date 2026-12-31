@@ -1,5 +1,6 @@
 package com.cheezari.chaptercompanion
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -151,13 +152,16 @@ fun BookScreen(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
+                                    val playerPillInteraction = remember { MutableInteractionSource() }
                                     Surface(
                                         onClick = onReturnToPlayer,
+                                        interactionSource = playerPillInteraction,
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier
                                             .heightIn(min = 40.dp)
+                                            .bouncyPress(interactionSource = playerPillInteraction, pressedScale = 0.96f)
                                             .semantics {
                                                 stateDescription = "Swipe down or tap to return to player"
                                             }
@@ -182,7 +186,7 @@ fun BookScreen(
                             }
                         },
                         navigationIcon = {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = onBack,
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -193,7 +197,7 @@ fun BookScreen(
                             }
                         },
                         actions = {
-                            IconButton(
+                            BouncyIconButton(
                                 onClick = { showActionsSheet = true },
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -250,6 +254,7 @@ fun BookScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val chaptersPillInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 if (book.chapters.isEmpty()) {
@@ -257,9 +262,11 @@ fun BookScreen(
                                 }
                             },
                             enabled = book.chapters.isEmpty(),
+                            interactionSource = chaptersPillInteraction,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.bouncyPress(interactionSource = chaptersPillInteraction, pressedScale = 0.96f)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -283,11 +290,14 @@ fun BookScreen(
                             }
                         }
 
+                        val speedPillInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { showSpeedSheet = true },
+                            interactionSource = speedPillInteraction,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.bouncyPress(interactionSource = speedPillInteraction, pressedScale = 0.96f)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

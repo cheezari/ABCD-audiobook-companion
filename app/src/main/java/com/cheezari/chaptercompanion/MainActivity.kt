@@ -8,7 +8,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,11 +40,39 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+
+internal enum class ScreenTransitionKind {
+    PLAYER_OPEN,
+    PLAYER_CLOSE,
+    FORWARD_HORIZONTAL,
+    BACKWARD_HORIZONTAL,
+    CROSSFADE
+}
+
+private fun appScreenDepth(screen: AppScreen): Int = when (screen) {
+    AppScreen.Library -> 0
+    is AppScreen.Book, is AppScreen.Player, AppScreen.Settings -> 1
+    is AppScreen.ChapterInjector -> 2
+}
+
+internal fun resolveScreenTransition(from: AppScreen, to: AppScreen): ScreenTransitionKind {
+    if (from == AppScreen.Library && to is AppScreen.Player) return ScreenTransitionKind.PLAYER_OPEN
+    if (from is AppScreen.Player && to == AppScreen.Library) return ScreenTransitionKind.PLAYER_CLOSE
+    val fromDepth = appScreenDepth(from)
+    val toDepth = appScreenDepth(to)
+    return when {
+        toDepth > fromDepth -> ScreenTransitionKind.FORWARD_HORIZONTAL
+        toDepth < fromDepth -> ScreenTransitionKind.BACKWARD_HORIZONTAL
+        else -> ScreenTransitionKind.CROSSFADE
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -182,8 +222,19 @@ fun ChapterDecoderApp(
 
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(hostState = snackbarHostState) }
     val playbackState by viewModel.playbackState.collectAsState()
+    val currentBookId = remember(playbackState.activeBookId, uiState.lastPlayedBookId, uiState.savedBooks) {
+        resolveCurrentBookId(
+            activePlaybackBookId = playbackState.activeBookId,
+            lastPlayedBookId = uiState.lastPlayedBookId,
+            books = uiState.savedBooks
+        )
+    }
     val activePlaybackBook = playbackState.activeBookId?.let { id ->
         uiState.savedBooks.firstOrNull { it.id == id }
+    }
+    var lastMiniPlayerBook by remember { mutableStateOf<SavedBookRecord?>(null) }
+    if (activePlaybackBook != null) {
+        lastMiniPlayerBook = activePlaybackBook
     }
     val showMiniPlayer = activePlaybackBook != null &&
         activePlaybackBook.audioState == AUDIO_STATE_PLAYABLE &&
@@ -204,8 +255,49 @@ fun ChapterDecoderApp(
                     }
                 )
         ) {
-            Crossfade(
+            AnimatedContent(
                 targetState = uiState.currentScreen,
+                contentKey = { it },
+                transitionSpec = {
+                    when (resolveScreenTransition(initialState, targetState)) {
+                        ScreenTransitionKind.PLAYER_OPEN -> (
+                            slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 8 } +
+                                fadeIn(tween(220)) +
+                                scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.96f)
+                            ) togetherWith (
+                            fadeOut(tween(180)) +
+                                scaleOut(tween(240), targetScale = 0.98f)
+                            )
+                        ScreenTransitionKind.PLAYER_CLOSE -> (
+                            fadeIn(tween(220)) +
+                                scaleIn(tween(240), initialScale = 0.98f)
+                            ) togetherWith (
+                            slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it / 8 } +
+                                fadeOut(tween(180)) +
+                                scaleOut(tween(260, easing = FastOutSlowInEasing), targetScale = 0.96f)
+                            )
+                        ScreenTransitionKind.FORWARD_HORIZONTAL -> (
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeIn(tween(220)) +
+                                scaleIn(tween(260), initialScale = 0.97f)
+                            ) togetherWith (
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                fadeOut(tween(160))
+                            )
+                        ScreenTransitionKind.BACKWARD_HORIZONTAL -> (
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                fadeIn(tween(220))
+                            ) togetherWith (
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeOut(tween(180)) +
+                                scaleOut(tween(240), targetScale = 0.97f)
+                            )
+                        ScreenTransitionKind.CROSSFADE -> (
+                            fadeIn(tween(220)) +
+                                scaleIn(tween(220), initialScale = 0.98f)
+                            ) togetherWith fadeOut(tween(160))
+                    }
+                },
                 label = "screen_transition",
                 modifier = Modifier.fillMaxSize()
             ) { screen ->
@@ -213,6 +305,7 @@ fun ChapterDecoderApp(
                     is AppScreen.Library -> {
                         LibraryScreen(
                             books = uiState.savedBooks,
+                            currentBookId = currentBookId,
                             defaultListeningSpeed = uiState.appSettings.defaultListeningSpeed,
                             matchCoverAccent = uiState.appSettings.matchCoverAccent,
                             libraryFilter = uiState.appSettings.libraryFilter,
@@ -474,20 +567,27 @@ fun ChapterDecoderApp(
             }
         }
 
-        if (showMiniPlayer) {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MiniPlayerBar(
-                    book = activePlaybackBook,
-                    playback = playbackState,
-                    onOpenPlayer = { viewModel.openPlayer(activePlaybackBook.id) },
-                    onTogglePlayPause = { viewModel.togglePlayPause() },
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+        AnimatedVisibility(
+            visible = showMiniPlayer,
+            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(160))
+        ) {
+            val miniBook = activePlaybackBook ?: lastMiniPlayerBook
+            if (miniBook != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MiniPlayerBar(
+                        book = miniBook,
+                        playback = playbackState,
+                        onOpenPlayer = { viewModel.openPlayer(miniBook.id) },
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     }
