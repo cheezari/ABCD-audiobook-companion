@@ -2,23 +2,22 @@
 
 ## Current backlog item
 
-`P1` — Core Media3 player and synced summaries (Phase 1). `v1.2.0-beta.2` was tested on Pixel 8 Pro, and all beta feedback is recorded in `B12`–`B17`.
+`P1` — Core Media3 player and synced summaries (Phase 1). `B12` (`40567d8`) and `B13` (`f88c7b3`) are implemented on `feat/phase-1-core-player`. `B14`–`B17` remain before `v1.2.0-beta.3`.
 
 ## Branch
 
-- `feat/phase-1-core-player` (branched from `main` at `a90b48a`, tagged `v1.2.0-beta.2`).
-- Merged branches cleaned up on GitHub and locally. Only `main` and `feat/phase-1-core-player` remain.
+- `feat/phase-1-core-player` (pushed to `origin`; only `main` and `feat/phase-1-core-player` exist locally and on GitHub).
 - Stable `v1.1.4` is live on `main` (release workflow `52769939751` succeeded).
 
 ## Last checks
 
-- `python3 scripts/check_comment_reasons.py --staged` passed.
-- No Kotlin code changed since `v1.2.0-beta.2` (`6189344`, `115/115` unit tests, `lintDebug`, and debug/release R8 APKs passed).
-- Installed 11 official Android CLI skills into `.agents/skills/`.
-- Screened `README.md` and the GitHub repo description — both match current status.
-- Confirmed `.git/council.md` does not exist.
+- `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` passed (`128/128` unit tests, `0` failures, `0` errors).
+- `python3 scripts/check_comment_reasons.py --staged` passed for `B12`, `B13`, and wrap-up commits.
+- Light and Dark Compose previews rendered in the **Android Compose Preview** sidecar pane for `LibraryScreen`, `PlayerScreen`, and `ChapterInjectorScreen`.
+- Updated `.agents/skills/previews/SKILL.md` to use the **Android Compose Preview** sidecar pane by default.
+- Screened `README.md` and the GitHub description; confirmed `.git/council.md` does not exist.
 
 ## Exact next step
 
-1. Pick one Phase 1 beta follow-up item (`B12`–`B17`) to implement next.
-2. After implementing the follow-ups, publish `v1.2.0-beta.3` for Pixel 8 Pro testing before merging into `main`.
+1. Implement `B14` (Playback layout, segmented chapter bars, and swipe-down exit).
+2. Complete `B15`–`B17`, then tag `v1.2.0-beta.3` for Pixel 8 Pro testing before merging into `main`.

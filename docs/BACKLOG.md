@@ -8,7 +8,7 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Plays audiobooks inside ABCD and unlocks summaries as you listen, with an unlink toggle.
 - **Scope:** Phase 1 of [2026-12-29-audiobook-player-hardcover-design.md](superpowers/specs/2026-12-29-audiobook-player-hardcover-design.md). Add `MediaLibraryService`, single-file playback, lock-screen and Bluetooth controls, accurate VBR MP3 seeking, listening history, Playable vs Summary-only states, relink flow, and flag-based Chapter Injector review.
-- **Status:** `v1.2.0-beta.2` was tested on Pixel 8 Pro on `feat/phase-1-core-player`. Beta feedback is tracked in `B12`–`B17` before merging into `main`.
+- **Status:** `v1.2.0-beta.2` was tested on Pixel 8 Pro on `feat/phase-1-core-player`. `B12` (`40567d8`) and `B13` (`f88c7b3`) are implemented; `B14`–`B17` remain before `v1.2.0-beta.3`.
 - **Done when:** Single-file books play reliably in background on Pixel 8 Pro, summaries sync/unlink cleanly, and release R8 APK works.
 
 ## Next
@@ -17,13 +17,13 @@ Keep one active item in **Now** at a time. Before fixing any bug in **Next**, ch
 
 - **Why it matters to a listener:** Fixes missing or wrong chapters right from the active book without re-picking the file or starting over.
 - **Scope:** Move Chapter Injector access to a top-right icon on the Player screen (replacing the Library top-bar icon). Both that icon and the Summaries three-dot **Open in chapter injector** menu item must auto-stage and preload the active book's audio file. Pre-load existing embedded or previously injected chapters into the flag timeline so listeners can adjust errors. When running silence detection, keep existing flags in a distinct color and shape from newly suggested silence flags.
-- **Done when:** Player and Summaries open Chapter Injector with the active file staged, existing chapters load and edit cleanly alongside silence-detect suggestions, and unit tests cover merging existing and detected flags.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`40567d8`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B13 — Library active-book rules and app animations
 
 - **Why it matters to a listener:** Keeps your current book stable when browsing and makes moving through the app feel responsive.
 - **Scope:** Opening a book must not make it the current book or update the hero card until you press Play. If you return home without pressing Play, the previous current book stays on the hero card. Add basic animations for general navigation (opening books, changing pages, going back) and button presses across the app.
-- **Done when:** Browsing another book preserves the hero card until Play is pressed, navigation and buttons animate smoothly, and unit tests cover active-book updates.
+- **Done when:** Implemented on `feat/phase-1-core-player` (`f88c7b3`), awaiting `v1.2.0-beta.3` Pixel 8 Pro testing.
 
 ### B14 — Playback layout, segmented chapter bars, and swipe-down exit
 
