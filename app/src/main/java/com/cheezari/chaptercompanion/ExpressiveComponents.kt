@@ -769,12 +769,8 @@ fun EditBookDetailsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val coverSwatches = remember(book.coverFilePath, book.updatedAtMillis) {
-        loadCachedCoverPaletteSwatches(book.coverFilePath)
-    }
-    val autoColor = remember(book.coverFilePath, book.updatedAtMillis) {
-        loadCachedCoverSeedColor(book.coverFilePath)
-    }
+    val coverSwatches = rememberCachedCoverPaletteSwatches(book.coverFilePath, book.updatedAtMillis)
+    val autoColor = rememberCachedCoverSeedColor(book.coverFilePath, book.updatedAtMillis)
     ModalBottomSheet(
         onDismissRequest = {
             onDismissOpenLibraryChoices()

@@ -76,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -94,7 +95,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -254,9 +257,7 @@ fun LibraryScreen(
         partition.savedSummaryBooks.isNotEmpty() ||
         partition.readBooks.isNotEmpty()
 
-    val heroCoverSeed = remember(heroBook?.coverFilePath, heroBook?.customAccentColor, heroBook?.updatedAtMillis, matchCoverAccent) {
-        heroBook?.let { resolveBookCoverSeedColor(it, matchCoverAccent) }
-    }
+    val heroCoverSeed = rememberBookCoverSeedColor(heroBook, matchCoverAccent)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -1248,23 +1249,26 @@ fun BookCoverThumbnail(
     size: Dp,
     modifier: Modifier = Modifier
 ) {
-    // perf: include file mtime so replacing a cover in place refreshes the thumbnail immediately
-    val lastModified = if (coverPath.isNotBlank()) {
-        File(coverPath).takeIf { it.isFile }?.lastModified() ?: 0L
-    } else {
-        0L
-    }
-    val bitmap = remember(coverPath, lastModified) {
-        if (lastModified > 0L) {
-            BitmapFactory.decodeFile(coverPath)?.asImageBitmap()
-        } else {
+    // perf: decode thumbnail off the main thread so scrolling stays smooth
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, coverPath) {
+        value = if (coverPath.isBlank()) {
             null
+        } else {
+            withContext(Dispatchers.IO) {
+                val file = File(coverPath)
+                if (file.isFile && file.lastModified() > 0L) {
+                    BitmapFactory.decodeFile(coverPath)?.asImageBitmap()
+                } else {
+                    null
+                }
+            }
         }
     }
     val shape = RoundedCornerShape(size * 0.14f)
-    if (bitmap != null) {
+    val currentBitmap = bitmap
+    if (currentBitmap != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = currentBitmap,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = modifier

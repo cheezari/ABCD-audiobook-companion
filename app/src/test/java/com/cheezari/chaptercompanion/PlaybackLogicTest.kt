@@ -395,8 +395,8 @@ class PlaybackLogicTest {
         )
         assertEquals(
             UnadjustedPlayerTimeLines(
-                chapterLine = "Chapter 00:05:00 / 00:15:00",
-                bookLine = "Book 00:30:00 / 02:00:00"
+                chapterLine = "Chapter 1× 00:05:00 / 00:15:00",
+                bookLine = "Book 1× 00:30:00 / 02:00:00"
             ),
             withChapter
         )
@@ -409,7 +409,7 @@ class PlaybackLogicTest {
         assertEquals(
             UnadjustedPlayerTimeLines(
                 chapterLine = null,
-                bookLine = "Book 00:30:00 / 02:00:00"
+                bookLine = "Book 1× 00:30:00 / 02:00:00"
             ),
             withoutChapter
         )

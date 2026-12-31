@@ -33,7 +33,7 @@ ABCD is also growing into a full local audiobook player. Upcoming phases add bui
 ### Implemented (Available Now)
 
 - **Spoiler-safe chapter summaries:** Swipe through chapter recaps that stay locked past your current bookmark until you unlock them.
-- **AI and manual recaps:** Generate summaries with OpenRouter (`Bullets`, `Companion`, `Premium`, or `Custom`), or copy a prompt, paste, and undo in the full-screen editor.
+- **AI and manual recaps:** Generate summaries with OpenRouter (`Bullets`, `Companion`, or `Custom`), or copy a prompt, paste, and undo in the full-screen editor.
 - **Listening speed calculator:** Set a global or per-book speed (`1.0×`–`2.5×`) to see real book and chapter lengths.
 - **Lossless chapter injector:** Find silence pauses and add missing chapters to `.mp3` and `.m4b` files without re-encoding or storing your audio.
 - **Clean Material 3 library:** Search by title or author, swipe to mark books Read or remove them, and enjoy cover-tinted themes.

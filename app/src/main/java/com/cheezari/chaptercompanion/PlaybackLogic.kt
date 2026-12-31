@@ -410,10 +410,10 @@ fun formatUnadjustedPlayerTimeLines(
 ): UnadjustedPlayerTimeLines? {
     if (totalDurationMs <= 0L) return null
     val clampedBookMs = positionMs.coerceIn(0L, totalDurationMs)
-    val bookLine = "Book ${formatHms(clampedBookMs / 1_000.0)} / ${formatHms(totalDurationMs / 1_000.0)}"
+    val bookLine = "Book 1× ${formatHms(clampedBookMs / 1_000.0)} / ${formatHms(totalDurationMs / 1_000.0)}"
     val chapterLine = if (chapterTime != null && chapterTime.durationMs > 0L) {
         val clampedChapterMs = chapterTime.elapsedMs.coerceIn(0L, chapterTime.durationMs)
-        "Chapter ${formatHms(clampedChapterMs / 1_000.0)} / ${formatHms(chapterTime.durationMs / 1_000.0)}"
+        "Chapter 1× ${formatHms(clampedChapterMs / 1_000.0)} / ${formatHms(chapterTime.durationMs / 1_000.0)}"
     } else {
         null
     }

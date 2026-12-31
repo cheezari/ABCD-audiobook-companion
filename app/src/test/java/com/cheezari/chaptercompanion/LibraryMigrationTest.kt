@@ -148,7 +148,8 @@ class LibraryMigrationTest {
         val restored = toSavedBookRecord(
             book = bookEntity,
             chapters = chapterEntities.reversed(),
-            exportHistory = exportEntities
+            exportHistory = exportEntities,
+            files = emptyList()
         )
         assertEquals(record.id, restored.id)
         assertEquals(record.title, restored.title)

@@ -178,7 +178,7 @@ data class BookWithDetails(
     @Relation(parentColumn = "id", entityColumn = "bookId")
     val exportHistory: List<ExportRecordEntity>,
     @Relation(parentColumn = "id", entityColumn = "bookId")
-    val files: List<BookFileEntity> = emptyList()
+    val files: List<BookFileEntity>
 )
 
 fun SavedBookRecord.toBookEntity(): BookEntity {
@@ -249,7 +249,7 @@ fun toSavedBookRecord(
     book: BookEntity,
     chapters: List<BookChapterEntity>,
     exportHistory: List<ExportRecordEntity>,
-    files: List<BookFileEntity> = emptyList()
+    files: List<BookFileEntity>
 ): SavedBookRecord {
     val safeAudioState = if (book.audioState == AUDIO_STATE_PLAYABLE) {
         AUDIO_STATE_PLAYABLE

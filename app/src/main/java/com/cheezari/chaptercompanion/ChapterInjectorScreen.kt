@@ -158,7 +158,8 @@ fun ChapterInjectorScreen(
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val initialReviewState = remember(stagedFile, initialChapters) {
+    // guard: key on stagedFile only so Room emissions never reset in-progress flag reviews
+    val initialReviewState = remember(stagedFile) {
         if (stagedFile != null && initialChapters.isNotEmpty()) {
             fromExistingChapters(initialChapters)
         } else {
@@ -240,8 +241,8 @@ internal fun ChapterInjectorScreenContent(
 
     var noiseDb by remember(defaultNoiseDb) { mutableIntStateOf(defaultNoiseDb) }
     var silenceSec by remember(defaultSilenceSec) { mutableIntStateOf(defaultSilenceSec) }
-    var reviewState by remember(stagedFile, initialReviewState) { mutableStateOf(initialReviewState) }
-    var pauseMetaById by remember(stagedFile, initialReviewState) {
+    var reviewState by remember(stagedFile) { mutableStateOf(initialReviewState) }
+    var pauseMetaById by remember(stagedFile) {
         mutableStateOf(
             initialReviewState.flags.associate { flag ->
                 flag.id to SilencePause(

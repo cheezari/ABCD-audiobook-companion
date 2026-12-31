@@ -259,11 +259,11 @@ fun SpoilerSafeSummaryCard(
     summaryText: String,
     currentChapter: Int,
     onCurrentChapterChange: (Int) -> Unit,
+    highestUnlockedChapter: Int,
+    manualControlsEnabled: Boolean,
     modifier: Modifier = Modifier,
     audioChapters: List<FinalChapter> = emptyList(),
-    listeningSpeed: Float = 1.0f,
-    highestUnlockedChapter: Int = currentChapter,
-    manualControlsEnabled: Boolean = true
+    listeningSpeed: Float = 1.0f
 ) {
     val sections = remember(summaryText) { parseChapterSummarySections(summaryText) }
     val durationMap = remember(sections, audioChapters) {

@@ -802,9 +802,7 @@ fun PlayerScreen(
     onOpenChapterInjector: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
-        resolveBookCoverSeedColor(book, matchCoverAccent)
-    }
+    val coverSeed = rememberBookCoverSeedColor(book, matchCoverAccent)
     PlayerScreenContent(
         book = book,
         playback = playback,
@@ -1268,6 +1266,13 @@ internal fun PlayerScreenContent(
                                             .fillMaxWidth()
                                             .padding(top = 4.dp)
                                     ) {
+                                        Text(
+                                            text = unadjustedLines.bookLine,
+                                            style = MaterialTheme.typography.labelMedium.tabular(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
                                         if (unadjustedLines.chapterLine != null) {
                                             Text(
                                                 text = unadjustedLines.chapterLine,
@@ -1277,13 +1282,6 @@ internal fun PlayerScreenContent(
                                                 maxLines = 1
                                             )
                                         }
-                                        Text(
-                                            text = unadjustedLines.bookLine,
-                                            style = MaterialTheme.typography.labelMedium.tabular(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1
-                                        )
                                     }
                                 }
                             }
@@ -1844,9 +1842,7 @@ fun UnifiedPlayerSummariesScreen(
         pagerSnapDistance = PagerSnapDistance.atMost(1),
         snapPositionalThreshold = 0.25f
     )
-    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
-        resolveBookCoverSeedColor(book, matchCoverAccent)
-    }
+    val coverSeed = rememberBookCoverSeedColor(book, matchCoverAccent)
 
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var isDismissing by remember { mutableStateOf(false) }

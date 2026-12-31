@@ -126,9 +126,7 @@ fun BookScreen(
     snackbarHost: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coverSeed = remember(book.coverFilePath, book.customAccentColor, book.updatedAtMillis, matchCoverAccent) {
-        resolveBookCoverSeedColor(book, matchCoverAccent)
-    }
+    val coverSeed = rememberBookCoverSeedColor(book, matchCoverAccent)
     BookScreenContent(
         book = book,
         coverSeed = coverSeed,

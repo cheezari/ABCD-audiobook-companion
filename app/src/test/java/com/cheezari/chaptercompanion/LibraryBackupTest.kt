@@ -221,7 +221,7 @@ class LibraryBackupTest {
 
         val entity = withColor.toBookEntity()
         assertEquals(yellow, entity.customAccentColor)
-        assertEquals(yellow, toSavedBookRecord(entity, emptyList(), emptyList()).customAccentColor)
+        assertEquals(yellow, toSavedBookRecord(entity, emptyList(), emptyList(), emptyList()).customAccentColor)
 
         val withoutColor = withColor.copy(id = "accent-2", customAccentColor = null)
         assertEquals(null, SavedBookRecord.fromJson(withoutColor.toJson()).customAccentColor)

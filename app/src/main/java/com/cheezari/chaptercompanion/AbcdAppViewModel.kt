@@ -584,11 +584,15 @@ class AbcdAppViewModel(
             viewModelScope.launch {
                 initializationDone.await()
                 bookMutationMutex.withLock {
+                    val freshUnlocked = repository.loadAllBooks()
+                        .firstOrNull { it.id == toPersist.id }
+                        ?.highestUnlockedChapter
+                        ?: toPersist.highestUnlockedChapter
                     repository.updatePlaybackProgress(
                         bookId = toPersist.id,
                         currentPositionMs = toPersist.currentPositionMs,
                         lastListenedChapter = toPersist.lastListenedChapter,
-                        highestUnlockedChapter = toPersist.highestUnlockedChapter,
+                        highestUnlockedChapter = freshUnlocked,
                         updatedAtMillis = toPersist.updatedAtMillis
                     )
                 }

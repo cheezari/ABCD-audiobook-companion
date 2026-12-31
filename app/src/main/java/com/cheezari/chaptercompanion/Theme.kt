@@ -21,7 +21,10 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
@@ -363,6 +366,38 @@ fun resolveBookCoverSeedColor(book: SavedBookRecord, matchCoverAccent: Boolean):
     if (!matchCoverAccent) return null
     if (book.customAccentColor != null) return Color(book.customAccentColor)
     return loadCachedCoverSeedColor(book.coverFilePath)
+}
+
+// perf: keep cover file reads and Palette decoding off the main thread
+@Composable
+fun rememberCachedCoverSeedColor(coverPath: String, refreshKey: Long): Color? {
+    val color by produceState<Color?>(initialValue = null, coverPath, refreshKey) {
+        value = if (coverPath.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { loadCachedCoverSeedColor(coverPath) }
+        }
+    }
+    return color
+}
+
+@Composable
+fun rememberCachedCoverPaletteSwatches(coverPath: String, refreshKey: Long): List<Color> {
+    val swatches by produceState<List<Color>>(initialValue = emptyList(), coverPath, refreshKey) {
+        value = if (coverPath.isBlank()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) { loadCachedCoverPaletteSwatches(coverPath) }
+        }
+    }
+    return swatches
+}
+
+@Composable
+fun rememberBookCoverSeedColor(book: SavedBookRecord?, matchCoverAccent: Boolean): Color? {
+    if (book == null || !matchCoverAccent) return null
+    if (book.customAccentColor != null) return Color(book.customAccentColor)
+    return rememberCachedCoverSeedColor(book.coverFilePath, book.updatedAtMillis)
 }
 
 internal fun ensureReadableAccent(seed: Color, isDark: Boolean): Color {

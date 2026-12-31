@@ -101,14 +101,7 @@ fun ChapterDecoderRoot(
         )
         currentBookId?.let { id -> uiState.savedBooks.firstOrNull { it.id == id } }
     }
-    val currentBookSeed = remember(
-        currentBook?.id,
-        currentBook?.coverFilePath,
-        currentBook?.customAccentColor,
-        currentBook?.updatedAtMillis
-    ) {
-        currentBook?.let { resolveBookCoverSeedColor(it, matchCoverAccent = true) }
-    }
+    val currentBookSeed = rememberBookCoverSeedColor(currentBook, matchCoverAccent = true)
     val currentBookIntensity = currentBook?.accentIntensity ?: DEFAULT_ACCENT_INTENSITY
 
     AbcdTheme(
