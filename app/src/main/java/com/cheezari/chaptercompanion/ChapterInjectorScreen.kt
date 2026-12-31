@@ -158,12 +158,18 @@ fun ChapterInjectorScreen(
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // guard: key on stagedFile only so Room emissions never reset in-progress flag reviews
-    val initialReviewState = remember(stagedFile) {
+    // guard: seed existing chapters once per stagedFile so process restore still populates while Room emissions never reset edits
+    var hasSeededChapters by remember(stagedFile) { mutableStateOf(stagedFile != null && initialChapters.isNotEmpty()) }
+    val initialReviewState = remember(stagedFile, hasSeededChapters) {
         if (stagedFile != null && initialChapters.isNotEmpty()) {
             fromExistingChapters(initialChapters)
         } else {
             ChapterFlagReviewState(emptyList(), 0)
+        }
+    }
+    LaunchedEffect(stagedFile, initialChapters.isNotEmpty()) {
+        if (stagedFile != null && !hasSeededChapters && initialChapters.isNotEmpty()) {
+            hasSeededChapters = true
         }
     }
     ChapterInjectorScreenContent(
@@ -255,6 +261,23 @@ internal fun ChapterInjectorScreenContent(
                 )
             }
         )
+    }
+    var hasAppliedInitialFlags by remember(stagedFile) { mutableStateOf(initialReviewState.flags.isNotEmpty()) }
+    LaunchedEffect(stagedFile, initialReviewState) {
+        if (stagedFile != null && !hasAppliedInitialFlags && initialReviewState.flags.isNotEmpty()) {
+            reviewState = initialReviewState
+            pauseMetaById = initialReviewState.flags.associate { flag ->
+                flag.id to SilencePause(
+                    id = flag.id,
+                    startSeconds = flag.startSeconds,
+                    silenceDurationSeconds = null,
+                    isSelected = flag.status != FlagReviewStatus.REJECTED,
+                    presetOption = "[Custom Freetext]",
+                    customTitle = flag.title
+                )
+            }
+            hasAppliedInitialFlags = true
+        }
     }
     var showListView by remember(stagedFile) { mutableStateOf(false) }
 

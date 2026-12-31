@@ -437,23 +437,6 @@ class PlaybackLogicTest {
     }
 
     @Test
-    fun formatUnadjustedProgressSummaryFormatsElapsedAndTotal() {
-        assertEquals(
-            "1× 00:30:00 / 02:00:00",
-            formatUnadjustedProgressSummary(positionMs = 1_800_000L, totalDurationMs = 7_200_000L)
-        )
-        assertEquals(
-            "1× 00:00:00 / 00:01:00",
-            formatUnadjustedProgressSummary(positionMs = -1_000L, totalDurationMs = 60_000L)
-        )
-        assertEquals(
-            "1× 00:01:00 / 00:01:00",
-            formatUnadjustedProgressSummary(positionMs = 120_000L, totalDurationMs = 60_000L)
-        )
-        assertEquals("", formatUnadjustedProgressSummary(positionMs = 30_000L, totalDurationMs = 0L))
-    }
-
-    @Test
     fun computeChapterTimeProgressHandlesMiddleLastAndBoundaries() {
         assertEquals(null, computeChapterTimeProgress(emptyList(), 10_000L, 60_000L))
 

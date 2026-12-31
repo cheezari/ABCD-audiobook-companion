@@ -394,15 +394,6 @@ fun computeChapterTimeProgress(
     )
 }
 
-fun formatUnadjustedProgressSummary(
-    positionMs: Long,
-    totalDurationMs: Long
-): String {
-    if (totalDurationMs <= 0L) return ""
-    val clamped = positionMs.coerceIn(0L, totalDurationMs)
-    return "1× ${formatHms(clamped / 1_000.0)} / ${formatHms(totalDurationMs / 1_000.0)}"
-}
-
 fun formatUnadjustedPlayerTimeLines(
     positionMs: Long,
     totalDurationMs: Long,

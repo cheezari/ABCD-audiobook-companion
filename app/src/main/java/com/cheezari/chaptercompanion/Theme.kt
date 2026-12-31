@@ -362,12 +362,6 @@ fun loadCachedCoverPaletteSwatches(coverPath: String): List<Color> {
     return extracted.map { Color(it) }
 }
 
-fun resolveBookCoverSeedColor(book: SavedBookRecord, matchCoverAccent: Boolean): Color? {
-    if (!matchCoverAccent) return null
-    if (book.customAccentColor != null) return Color(book.customAccentColor)
-    return loadCachedCoverSeedColor(book.coverFilePath)
-}
-
 // perf: keep cover file reads and Palette decoding off the main thread
 @Composable
 fun rememberCachedCoverSeedColor(coverPath: String, refreshKey: Long): Color? {
